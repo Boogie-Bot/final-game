@@ -124,6 +124,7 @@ const MINIMAP_SCRIPT := preload("res://minimap.gd")
 const HUD_EXTRAS_SCRIPT := preload("res://hud_extras.gd")
 const END_SCREEN_SCRIPT := preload("res://end_screen.gd")
 const RETRO_SCRIPT := preload("res://retro.gd")
+const FIRST_PERSON_SCRIPT := preload("res://first_person_view.gd")
 
 const BUILDING_LAYER := 8  # collision layer 4: the zombie player (mask 1) walks through
 
@@ -153,6 +154,7 @@ var minimap: Control
 var hud_extras: Control
 var end_screen: Control
 var retro: CanvasLayer
+var first_person: Node
 
 var _spawn_interval: float = SPAWN_INTERVAL
 var _npc_survivor_drain: float = 9.0
@@ -213,6 +215,10 @@ func _ready() -> void:
 	add_child(retro)
 	retro.setup(self)
 
+	first_person = FIRST_PERSON_SCRIPT.new()
+	add_child(first_person)
+	first_person.setup(self)
+
 
 func _add_system(script: Script) -> Node:
 	var n := Node.new()
@@ -255,6 +261,28 @@ func start_game(difficulty: int) -> void:
 
 func map_rect() -> Rect2:
 	return Rect2(0, 0, COLS * CELL, ROWS * CELL)
+
+
+func first_person_world_data() -> Dictionary:
+	return {
+		map_rect = map_rect(),
+		parks = PARKS,
+		vertical_roads = VROADS,
+		horizontal_roads = HROADS,
+		road_half = ROAD_HALF,
+		buildings = buildings,
+		cars = CARS,
+		trees = TREES,
+		alley = start_alley.call("first_person_scene_data"),
+		interiors = interiors.call("first_person_scene_data"),
+	}
+
+
+func first_person_movement_direction() -> Vector2:
+	if first_person != null and bool(first_person.get("active")):
+		var direction: Vector2 = first_person.call("movement_direction")
+		return direction
+	return Input.get_vector("Left", "Right", "Up", "Down")
 
 
 func _process(delta: float) -> void:

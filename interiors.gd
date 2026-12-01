@@ -40,6 +40,20 @@ func is_inside() -> bool:
 	return _current >= 0
 
 
+func first_person_scene_data() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for room in _rooms:
+		result.append({
+			"rect": room.rect,
+			"entry": room.entry,
+			"safe": room.safe,
+			"style": room.style,
+			"name": room.name,
+			"furniture": room.furniture,
+		})
+	return result
+
+
 # --- Setup --------------------------------------------------------------------
 
 
@@ -88,11 +102,13 @@ func _build_room(i: int, b: Dictionary, is_safe: bool) -> void:
 	var room := {
 		rect = rect,
 		safe = is_safe,
+		style = style,
 		building = b,
 		entry = origin + Vector2(110.0, size.y / 2.0),
 		name = "Safe House" if is_safe else NAMES[i % NAMES.size()],
 		populated = false,
 		blocked = [],
+		furniture = [],
 	}
 	_rooms.append(room)
 	var holder := Node2D.new()
@@ -213,6 +229,7 @@ func _build_furniture(holder: Node2D, room: Dictionary, style: int) -> void:
 		models = [&"hospital_bed", &"hospital_bed", &"shelf", &"table"]
 	var count := randi_range(8, 12)
 	var placed: Array[Vector2] = []
+	var furniture: Array[Dictionary] = []
 	var inner := rect.grow(-90.0)
 	for n in count:
 		for attempt in 40:
@@ -236,13 +253,17 @@ func _build_furniture(holder: Node2D, room: Dictionary, style: int) -> void:
 			shape.size = Vector2(46, 46)
 			collider.shape = shape
 			body.add_child(collider)
+			var model: StringName = models[randi() % models.size()]
+			var rotation := (randi() % 4) * PI / 2.0
 			var stack := SpriteStack.new()
-			stack.model = models[randi() % models.size()]
-			stack.stack_rotation = (randi() % 4) * PI / 2.0
+			stack.model = model
+			stack.stack_rotation = rotation
 			body.add_child(stack)
 			holder.add_child(body)
+			furniture.append({"position": p, "model": model, "rotation": rotation})
 			break
 	room.blocked = placed
+	room.furniture = furniture
 
 
 ## Door visuals and trigger on the building's east face.

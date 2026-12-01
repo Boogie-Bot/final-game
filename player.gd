@@ -97,7 +97,8 @@ func _physics_process(delta: float) -> void:
 		outside_position = global_position
 	_tick_timers(delta)
 
-	var direction := Input.get_vector("Left", "Right", "Up", "Down")
+	var direction := Game.main.first_person_movement_direction() if Game.main != null \
+			else Input.get_vector("Left", "Right", "Up", "Down")
 	if rooted:
 		direction = Vector2.ZERO
 

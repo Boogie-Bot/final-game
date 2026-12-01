@@ -14,6 +14,11 @@ const DOORS := [
 	{x = 3892.0, model = &"door_ruin", diff = 2, title = "HARD - The Ruined Door",
 		flavor = "Splintered. One herb. Triple the dead."},
 ]
+const ALLEY_PROPS := [
+	[&"dumpster", Vector2(3470, -1010), Vector2(52, 36)],
+	[&"dumpster", Vector2(3935, -1130), Vector2(52, 36)],
+	[&"trash_can", Vector2(3450, -920), Vector2(22, 22)],
+]
 
 var main = null
 var _root: Node2D
@@ -50,6 +55,10 @@ func spawn_point() -> Vector2:
 
 func alley_rect() -> Rect2:
 	return ALLEY_RECT
+
+
+func first_person_scene_data() -> Dictionary:
+	return {"floor": FLOOR, "doors": DOORS, "props": ALLEY_PROPS}
 
 
 # --- Build --------------------------------------------------------------------
@@ -111,12 +120,7 @@ func _wall_stack(pos: Vector2) -> void:
 
 
 func _make_props() -> void:
-	var props := [
-		[&"dumpster", Vector2(3470, -1010), Vector2(52, 36)],
-		[&"dumpster", Vector2(3935, -1130), Vector2(52, 36)],
-		[&"trash_can", Vector2(3450, -920), Vector2(22, 22)],
-	]
-	for p in props:
+	for p in ALLEY_PROPS:
 		var body := StaticBody2D.new()
 		body.position = p[1]
 		var collider := CollisionShape2D.new()
@@ -174,6 +178,7 @@ func _make_signs() -> void:
 	var controls: Array[String] = [
 		"CONTROLS",
 		"WASD  move      Shift  sprint",
+		"M  toggle first-person view",
 		"Space  enter door / open crate / shove",
 		"E  interact",
 		"Q  throw bottle ahead",
