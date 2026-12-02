@@ -4,6 +4,8 @@ extends Node
 const WORLD_SCALE := 0.02
 const PLAYER_EYE_HEIGHT := 1.58
 const LOOK_SENSITIVITY := 0.0025
+const ENVIRONMENT_BACKGROUND := Color(0.035, 0.055, 0.075)
+const MAX_VIEW_DISTANCE := 4000.0
 const BUILDING_COLORS := [
 	Color(0.28, 0.32, 0.38), Color(0.36, 0.31, 0.27),
 	Color(0.31, 0.36, 0.33), Color(0.38, 0.35, 0.29),
@@ -17,10 +19,12 @@ var _main: Node2D
 var _layer: CanvasLayer
 var _viewport: SubViewport
 var _camera: Camera3D
+var _environment: Environment
 var _world_root: Node3D
 var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _swoop_progress: float = 1.0
+var _camera_back_distance: float = 3.0
 var _entity_refresh: float = 0.0
 var _entity_nodes: Dictionary = {}
 var _building_nodes: Array[Dictionary] = []
@@ -31,6 +35,7 @@ func setup(game: Node2D) -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_create_viewport()
 	_build_world()
+	_update_vision_range()
 	_layer.visible = false
 
 
@@ -61,10 +66,11 @@ func _create_viewport() -> void:
 
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.035, 0.055, 0.075)
+	environment.background_color = ENVIRONMENT_BACKGROUND
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.48, 0.55, 0.66)
 	environment.ambient_light_energy = 0.8
+	_environment = environment
 	var world_environment := WorldEnvironment.new()
 	world_environment.environment = environment
 	_world_root.add_child(world_environment)
@@ -106,9 +112,8 @@ func _add_hud() -> void:
 	controls.offset_top = -72.0
 	controls.offset_right = -12.0
 	controls.offset_bottom = -12.0
-	controls.text = "WASD move   Shift sprint   Mouse look   M switch view\n" \
-			+ "E interact   Space shove/use   Q throw   R feed   C eat   F ZMP\n" \
-			+ "Esc free mouse"
+	controls.text = "WASD move   P pause / view controls\n" \
+			+ "Esc toggle mouse capture"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_color_override("font_color", Color(0.9, 0.94, 1.0))
 	controls.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
@@ -487,8 +492,10 @@ func _input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch - motion.relative.y * LOOK_SENSITIVITY, -1.35, 0.28)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo \
-			and event.keycode == KEY_ESCAPE and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			and event.keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE \
+				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+				else Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed \
 			and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
@@ -503,6 +510,8 @@ func _set_active(enabled: bool) -> void:
 		_swoop_progress = 0.0
 		_entity_refresh = 0.0
 		_refresh_entities()
+		_camera_back_distance = 3.0
+		_update_vision_range()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -520,11 +529,36 @@ func _process(delta: float) -> void:
 		return
 	_swoop_progress = minf(_swoop_progress + delta / 1.15, 1.0)
 	_update_camera()
+	_update_vision_range()
 	_entity_refresh -= delta
 	if _entity_refresh <= 0.0:
 		_entity_refresh = 0.12
 		_refresh_entities()
 		_update_building_visibility()
+
+
+func _update_vision_range() -> void:
+	var vision_range: Vector2 = _main.call("first_person_vision_range")
+	var limited := vision_range.y > 0.0
+	_environment.fog_enabled = limited
+	if not limited:
+		_environment.background_color = ENVIRONMENT_BACKGROUND
+		_camera.far = MAX_VIEW_DISTANCE
+		return
+
+	var fog_start := vision_range.x * WORLD_SCALE + _camera_back_distance
+	var fog_end := vision_range.y * WORLD_SCALE + _camera_back_distance
+	_environment.background_color = Color.BLACK
+	_environment.fog_mode = Environment.FOG_MODE_DEPTH
+	_environment.fog_light_color = Color.BLACK
+	_environment.fog_light_energy = 1.0
+	_environment.fog_sun_scatter = 0.0
+	_environment.fog_depth_begin = fog_start
+	_environment.fog_depth_end = fog_end
+	_environment.fog_depth_curve = 1.0
+	_environment.fog_sky_affect = 1.0
+	# Fog provides the fade; clipping guarantees distant geometry cannot show through.
+	_camera.far = fog_end + 0.1
 
 
 func _update_camera() -> void:
@@ -535,6 +569,7 @@ func _update_camera() -> void:
 	var blend := smoothstep(0.0, 1.0, _swoop_progress)
 	var height := lerpf(5.5, PLAYER_EYE_HEIGHT, blend)
 	var distance_back := lerpf(3.0, 0.0, blend)
+	_camera_back_distance = distance_back
 	_camera.position = target + Vector3.UP * height - forward * distance_back
 	_camera.rotation = Vector3(lerpf(-0.78, _pitch, blend), _yaw, 0.0)
 

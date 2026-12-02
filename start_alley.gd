@@ -177,17 +177,8 @@ func _make_signs() -> void:
 
 	var controls: Array[String] = [
 		"CONTROLS",
-		"WASD  move      Shift  sprint",
-		"M  toggle first-person view",
-		"Space  enter door / open crate / shove",
-		"E  interact",
-		"Q  throw bottle ahead",
-		"R  feed herb to zombie",
-		"C  eat herb     F  detonate ZMP",
-		"F1  80's mode",
-		"",
-		"AS A ZOMBIE",
-		"Space  roar     Shift  lunge",
+		"WASD - Move",
+		"P - Pause / View controls",
 		"",
 		"Pick a door to begin.",
 	]

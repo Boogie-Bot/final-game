@@ -1,23 +1,31 @@
 extends Control
 ## Extra HUD widgets: stamina, inventory, serum timer, brew progress, horde
-## countdown, district name, rain indicator, the herb-clue arrow, the Escape
-## pause menu (controls) and (as a zombie) the roar cooldown. All hidden until
+## countdown, district name, rain indicator, the herb-clue arrow, the P pause
+## menu (controls) and (as a zombie) the roar cooldown. All hidden until
 ## the run actually starts.
 
 const ITEM_ORDER: Array[StringName] = [&"bottle", &"tonic", &"zmp"]
 const ROAR_COOLDOWN := 10.0
 const ARROW_TIME := 3.0  # herb-clue arrow: 3 pulses over 3 seconds
 
-const CONTROLS_TEXT := """WASD  move      Shift  sprint
+const CONTROLS_TEXT := """HUMAN (2D / 3D)
+WASD  move      Shift  sprint
 Space  enter door / open crate / shove
 E  interact
-Q  throw bottle ahead
-R  feed herb to zombie
+X  throw bottle ahead
+V  feed herb to zombie
 C  eat herb     F  detonate ZMP
-F1  80's mode
+F1  toggle 80's mode
+
+3D VIEW
+M  toggle 3D view
+Mouse  look around
+Esc  toggle mouse capture
 
 AS A ZOMBIE
-Space  roar     Shift  lunge"""
+Space  roar     Shift  lunge
+
+P  pause / resume"""
 
 var _main = null
 var _player = null
@@ -36,8 +44,10 @@ var _roar_box: VBoxContainer
 var _arrow: Control
 var _arrow_target := Vector2.ZERO
 var _arrow_time := 0.0
+var _pause_hint: Label
 var _menu: Control
 var _menu_open := false
+var _mouse_captured_before_pause := false
 var _roar_bar: ProgressBar
 var _roar_max: float = ROAR_COOLDOWN
 var _human_widgets: Array[Control] = []
@@ -131,6 +141,11 @@ func _build() -> void:
 	_rain_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_rain_label)
 	_pin(_rain_label, Control.PRESET_BOTTOM_RIGHT, 12, -238)
+
+	_pause_hint = _make_label("P - Pause / View controls", 13, Color(1.0, 0.9, 0.5))
+	_pause_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_pause_hint)
+	_pin(_pause_hint, Control.PRESET_TOP_RIGHT, 12, 4)
 
 	# Herb-clue arrow: points from screen center toward the hinted herb.
 	_arrow = Control.new()
@@ -352,7 +367,7 @@ func _draw_arrow() -> void:
 	_arrow.draw_polyline(outline, Color(0, 0, 0, 0.9), 2.0)
 
 
-# --- Escape pause menu -----------------------------------------------------------
+# --- Pause controls ---------------------------------------------------------------
 
 func _build_menu() -> void:
 	_menu = Control.new()
@@ -384,18 +399,41 @@ func _build_menu() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 	box.add_child(_make_label(CONTROLS_TEXT, 15, Color(0.85, 0.95, 1.0)))
-	var hint := _make_label("Esc  resume", 13, Color(1, 1, 1, 0.6))
+	var hint := _make_label("Press P or select Resume to continue", 13,
+		Color(1, 1, 1, 0.6))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(hint)
+	var resume := Button.new()
+	resume.text = "Resume"
+	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	resume.pressed.connect(_close_pause_menu)
+	box.add_child(resume)
 
 
 func _input(event: InputEvent) -> void:
-	if not event.is_action_pressed("ui_cancel") or not Game.started:
+	if not event.is_action_pressed(&"Pause") or not Game.started:
 		return
 	# Don't fight other pause sources (the end screen pauses the tree too).
 	if get_tree().paused and not _menu_open:
 		return
-	_menu_open = not _menu_open
-	_menu.visible = _menu_open
-	get_tree().paused = _menu_open
+	_set_pause_menu_open(not _menu_open)
 	get_viewport().set_input_as_handled()
+
+
+func _close_pause_menu() -> void:
+	_set_pause_menu_open(false)
+
+
+func _set_pause_menu_open(open: bool) -> void:
+	_menu_open = open
+	_menu.visible = open
+	get_tree().paused = open
+	if open:
+		_mouse_captured_before_pause = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		var should_recapture := _mouse_captured_before_pause
+		_mouse_captured_before_pause = false
+		if should_recapture and _main != null \
+				and _main.first_person != null and _main.first_person.active:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

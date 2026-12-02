@@ -203,7 +203,7 @@ func _ready() -> void:
 		var row: HBoxContainer = $HUD/CureList.get_node("Row%d" % i)
 		row.get_node("Icon").texture = StackModels.cure_icon(i)
 		_set_cure_row(i, false)
-	$HUD/HerbsLabel.text = "Herbs: 0  (C eat, R feed)"
+	$HUD/HerbsLabel.text = "Herbs: 0  (C eat, V feed)"
 
 	minimap = _add_hud_control(MINIMAP_SCRIPT)
 	hud_extras = _add_hud_control(HUD_EXTRAS_SCRIPT)
@@ -276,6 +276,13 @@ func first_person_world_data() -> Dictionary:
 		alley = start_alley.call("first_person_scene_data"),
 		interiors = interiors.call("first_person_scene_data"),
 	}
+
+
+func first_person_vision_range() -> Vector2:
+	if interiors != null and bool(interiors.call("is_inside")):
+		var interior_range: Vector2 = interiors.call("first_person_vision_range")
+		return interior_range
+	return fog.first_person_vision_range()
 
 
 func first_person_movement_direction() -> Vector2:
@@ -754,7 +761,7 @@ func _make_fog() -> void:
 
 
 func _on_herbs_changed(count: int) -> void:
-	$HUD/HerbsLabel.text = "Herbs: %d  (C eat, R feed)" % count
+	$HUD/HerbsLabel.text = "Herbs: %d  (C eat, V feed)" % count
 
 
 func _on_cure_collected(index: int) -> void:

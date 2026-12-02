@@ -32,8 +32,8 @@ New feature ideas (building on the current game):
             - short cooldown (2 secs, no visible indicator) 
             - include shoving animation toward the closest zombie
             - include getting up animations - takes 3 seconds
-        - Crates actually open - herbs, a stamina tonic, a distraction item, or nothing
-            - Throwable distraction - toss a bottle/rock to pull nearby zombies toward the noise
+        - Crates actually open - herbs, a stamina tonic, a defensive bottle, or nothing
+            - Throwable defense - target a nearby zombie with a bottle to knock it down
             - Ingredient clues - notes in crates, minimap glows for a second with a ping around the ingredient location
             - Demolition charge - collapses a building; the falling sprite-stack crushes everything in its
                   shadow and permanently opens a shortcut through the block (show collapsed rubble sprite/s)

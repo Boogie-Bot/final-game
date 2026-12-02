@@ -40,6 +40,13 @@ func is_inside() -> bool:
 	return _current >= 0
 
 
+func first_person_vision_range() -> Vector2:
+	if not is_inside():
+		return Vector2.ZERO
+	var radius := VISION_RADIUS * (1.3 if Game.perks.get("long_vision", false) else 1.0)
+	return Vector2(radius * 0.7, radius)
+
+
 func first_person_scene_data() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for room in _rooms:

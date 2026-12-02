@@ -97,7 +97,7 @@ func _physics_process(delta: float) -> void:
 		outside_position = global_position
 	_tick_timers(delta)
 
-	var direction := Game.main.first_person_movement_direction() if Game.main != null \
+	var direction: Vector2 = Game.main.first_person_movement_direction() if Game.main != null \
 			else Input.get_vector("Left", "Right", "Up", "Down")
 	if rooted:
 		direction = Vector2.ZERO
@@ -212,13 +212,16 @@ func is_sprinting() -> bool:
 	return _sprinting
 
 
-func _nearest_zombie(range_px: float, require: StringName = &"") -> Node2D:
+func _nearest_zombie(range_px: float, require: StringName = &"",
+		exclude_down: bool = false) -> Node2D:
 	var best: Node2D = null
 	var best_d := range_px * range_px
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if z == self or not z is Node2D:
 			continue
 		if require != &"" and not z.has_method(require):
+			continue
+		if exclude_down and z.has_method("is_down") and z.is_down():
 			continue
 		var d: float = global_position.distance_squared_to(z.global_position)
 		if d <= best_d:
@@ -287,12 +290,13 @@ func _throw() -> void:
 	var main = Game.main
 	if main == null:
 		return
-	# Throw the way we're facing, about half a screen-width far.
-	var dir := Vector2.from_angle(stack.stack_rotation)
-	var dist: float = get_viewport_rect().size.x / camera.zoom.x * 0.5
+	var throw_range: float = get_viewport_rect().size.x / camera.zoom.x * 0.5
+	var target := _nearest_zombie(throw_range, &"knock_down", true)
+	if target == null:
+		return
 	var bottle: Node = load("res://thrown_bottle.gd").new()
 	main.add_child(bottle)
-	bottle.launch(global_position, global_position + dir * dist)
+	bottle.launch(global_position, target)
 	inventory.bottle -= 1
 	inventory_changed.emit(inventory)
 	Sfx.play(&"throw", global_position)
@@ -517,7 +521,7 @@ func add_infection(amount: float) -> void:
 		_turn_zombie()
 
 
-## Healing herbs are stored; C eats one, R feeds a zombie.
+## Healing herbs are stored; C eats one, V feeds a zombie.
 func collect_herb() -> void:
 	if dead or is_zombie:
 		return

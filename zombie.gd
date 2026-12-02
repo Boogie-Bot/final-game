@@ -28,7 +28,7 @@ const DOWN_TIME := 3.0
 const TOPPLE_TIME := 0.25
 const RISE_TIME := 0.8
 const SCREAM_RADIUS := 1000.0
-const STRONG_LURES: Array[StringName] = [&"car_alarm", &"bottle", &"scream", &"explosion"]
+const STRONG_LURES: Array[StringName] = [&"car_alarm", &"scream", &"explosion"]
 const FED_COLOR := Color(0.72, 0.76, 1.0)
 
 @onready var stack: SpriteStack = $Stack
@@ -64,6 +64,7 @@ var _scream_cd := 0.0
 var _scream_t := 0.0
 var _down := false
 var _down_elapsed := 0.0
+var _down_duration := DOWN_TIME
 var _rising := false
 var _fed := false
 var _fed_by: Node2D = null
@@ -512,13 +513,14 @@ func _horde_dir() -> Vector2:
 
 # --- Knockdown / feed / crush ---
 
-## Topples away from `from_dir`, lies still, gets up; 3 s total. Harmless while down.
-func knock_down(from_dir: Vector2) -> void:
+## Topples away from `from_dir`, lies still, then gets up. Harmless while down.
+func knock_down(from_dir: Vector2, duration: float = DOWN_TIME) -> void:
 	if _down or _dead:
 		return
 	var d := from_dir.normalized() if from_dir.length_squared() > 0.0001 else Vector2.RIGHT
 	_down = true
 	_down_elapsed = 0.0
+	_down_duration = duration
 	_rising = false
 	_lunge_t = 0.0
 	if _scream_t > 0.0:
@@ -537,11 +539,11 @@ func _process_down(delta: float) -> void:
 	_down_elapsed += delta
 	velocity = velocity.move_toward(Vector2.ZERO, 500.0 * delta)
 	move_and_slide()
-	if not _rising and _down_elapsed >= DOWN_TIME - RISE_TIME:
+	if not _rising and _down_elapsed >= _down_duration - RISE_TIME:
 		_rising = true
 		stack.rise(RISE_TIME)
 		Sfx.play(&"zombie_getup", global_position)
-	if _down_elapsed >= DOWN_TIME:
+	if _down_elapsed >= _down_duration:
 		_down = false
 		_rising = false
 		velocity = Vector2.ZERO

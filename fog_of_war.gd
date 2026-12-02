@@ -121,6 +121,11 @@ func _hard_radius() -> float:
 	return maxf(view.y * 0.49 - FADE_BAND, CLEAR_RADIUS)
 
 
+func first_person_vision_range() -> Vector2:
+	var radius := _hard_radius() if not persistent else clear_radius
+	return Vector2(radius, radius + FADE_BAND)
+
+
 func _stamp_circle(world_pos: Vector2, radius: float, target: Image = null) -> void:
 	if target == null:
 		target = _img
