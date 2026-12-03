@@ -31,6 +31,8 @@ const SCREAM_RADIUS := 1000.0
 const STRONG_LURES: Array[StringName] = [&"car_alarm", &"scream", &"explosion"]
 const FED_COLOR := Color(0.72, 0.76, 1.0)
 
+static var _next_kenney_skin: int = 0
+
 @onready var stack: SpriteStack = $Stack
 @onready var hitbox: Area2D = $Hitbox
 
@@ -105,6 +107,10 @@ var _avoid_side := 1.0
 
 func _ready() -> void:
 	_configure()
+	var skin := "zombieA.png" if _next_kenney_skin % 2 == 0 else "zombieC.png"
+	_next_kenney_skin += 1
+	stack.set_external_skin(load(
+		"res://New 3D Characters,Zombies,and animations/Skins/" + skin) as Texture2D)
 	_gait_seed = randf() * TAU
 	_lurch_phase = randf() * TAU
 	_limp_phase = randf() * TAU

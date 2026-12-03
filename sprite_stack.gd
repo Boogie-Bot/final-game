@@ -62,6 +62,7 @@ var _external: Node3D  # drop-in model
 var _anim: AnimationPlayer
 var _anim_walk := ""
 var _anim_idle := ""
+var _external_skin: Texture2D
 var _overlay: StandardMaterial3D
 
 
@@ -132,6 +133,12 @@ func set_frame(index: int) -> void:
 	_frame = index
 	if _mesh:
 		_mesh.mesh = _meshes[index]
+
+
+## Replaces the texture on an external character model without affecting the 2D stack.
+func set_external_skin(texture: Texture2D) -> void:
+	_external_skin = texture
+	_apply_external_skin()
 
 
 ## Advances the walk cycle; call every frame while moving.
@@ -235,18 +242,91 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 	_external = Node3D.new()
 	# glTF models face +Z; stacks face +X.
 	_external.rotation.y = PI * 0.5 + deg_to_rad(float(config.get("yaw_deg", 0.0)))
-	_external.scale = Vector3.ONE * fit
+	_external.scale = Vector3.ONE * fit * float(config.get("scale", 1.0))
 	var center := box.get_center()
 	instance.position -= Vector3(center.x, box.position.y, center.z)
 	_external.add_child(instance)
 	_node.add_child(_external)
 
-	var players := instance.find_children("*", "AnimationPlayer", true, false)
-	if not players.is_empty():
-		_anim = players[0]
+	var animation_player := instance.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if animation_player == null:
+		var players := instance.find_children("*", "AnimationPlayer", true, false)
+		if not players.is_empty():
+			animation_player = players[0] as AnimationPlayer
+	if animation_player != null:
+		_anim = animation_player
+		_load_external_animations(config)
 		_anim_walk = _find_animation(String(config.get("walk", "walk")))
 		_anim_idle = _find_animation(String(config.get("idle", "idle")))
 		_play(_anim_idle, 1.0)
+
+	var skin_path := String(config.get("skin", ""))
+	if skin_path != "" and _external_skin == null:
+		_external_skin = load(skin_path) as Texture2D
+		if _external_skin == null:
+			push_error("SpriteStack: could not load external model skin: " + skin_path)
+	_apply_external_skin()
+
+
+func _load_external_animations(config: Dictionary) -> void:
+	var animation_paths: Dictionary = config.get("animations", {})
+	var library := AnimationLibrary.new()
+	for animation_name in ["Idle", "Run"]:
+		var key: String = animation_name.to_lower()
+		var path := String(animation_paths.get(key, ""))
+		if path == "":
+			continue
+		var packed := load(path) as PackedScene
+		if packed == null:
+			push_error("SpriteStack: could not load animation scene: " + path)
+			continue
+		var source := packed.instantiate()
+		var source_player := source as AnimationPlayer
+		if source_player == null:
+			var players := source.find_children("*", "AnimationPlayer", true, false)
+			if not players.is_empty():
+				source_player = players[0] as AnimationPlayer
+		if source_player == null:
+			push_error("SpriteStack: animation scene has no AnimationPlayer: " + path)
+			source.free()
+			continue
+
+		var source_name := _find_animation_in(source_player, key)
+		if source_name == "":
+			var available := source_player.get_animation_list()
+			for candidate in available:
+				if String(candidate).to_lower() != "reset":
+					source_name = String(candidate)
+					break
+		if source_name == "":
+			push_error("SpriteStack: no " + key + " animation found in " + path)
+			source.free()
+			continue
+		library.add_animation(animation_name, source_player.get_animation(source_name).duplicate(true))
+		source.free()
+
+	if library.get_animation_list().is_empty():
+		return
+	if _anim.has_animation_library(&""):
+		_anim.remove_animation_library(&"")
+	_anim.add_animation_library(&"", library)
+
+
+func _find_animation_in(player: AnimationPlayer, wanted: String) -> String:
+	for anim_name in player.get_animation_list():
+		if String(anim_name).to_lower().contains(wanted):
+			return String(anim_name)
+	return ""
+
+
+func _apply_external_skin() -> void:
+	if _external == null or _external_skin == null:
+		return
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = _external_skin
+	material.roughness = 0.85
+	for visual in _external.find_children("*", "MeshInstance3D", true, false):
+		(visual as MeshInstance3D).material_override = material
 
 
 ## Bounding box of every visual under `node`, in the scene root's space.

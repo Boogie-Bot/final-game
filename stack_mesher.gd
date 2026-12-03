@@ -18,9 +18,31 @@ const MODEL_EXTENSIONS: Array[String] = [".tscn", ".glb", ".gltf"]
 ## Optional per-model settings for drop-in models:
 ##   yaw_deg: extra turn if the model does not face +Z (the glTF default)
 ##   height:  target height in metres (default: the voxel placeholder's height)
+##   scale:   multiplier applied after fitting the model to its target height
 ##   walk / idle: animation names (default: first one containing "walk" / "idle")
+##   animations: paths to imported scenes containing the matching animation clips
 const EXTERNAL := {
-	&"zombie": {walk = "Walk", idle = "Idle"},
+	&"player": {
+		walk = "Run",
+		idle = "Idle",
+		yaw_deg = 180.0,
+		scale = 1.0,
+		skin = "res://New 3D Characters,Zombies,and animations/Skins/survivorMaleB.png",
+		animations = {
+			idle = "res://New 3D Characters,Zombies,and animations/Animations/idle.fbx",
+			run = "res://New 3D Characters,Zombies,and animations/Animations/run.fbx",
+		},
+	},
+	&"zombie": {
+		walk = "Run",
+		idle = "Idle",
+		yaw_deg = 180.0,
+		scale = 1.0,
+		animations = {
+			idle = "res://New 3D Characters,Zombies,and animations/Animations/idle.fbx",
+			run = "res://New 3D Characters,Zombies,and animations/Animations/run.fbx",
+		},
+	},
 }
 
 ## Sprite stacks are squat because they were drawn for a top-down camera.
@@ -83,20 +105,34 @@ static func material() -> ShaderMaterial:
 static func external_scene(model: StringName) -> PackedScene:
 	if model == &"":
 		return null
-	if not _scene_cache.has(model):
+	var external_model := _external_model_name(model)
+	if not _scene_cache.has(external_model):
 		var found: PackedScene = null
 		for ext in MODEL_EXTENSIONS:
-			var path := MODEL_DIR + String(model) + ext
+			var path := MODEL_DIR + String(external_model) + ext
 			if ResourceLoader.exists(path):
 				found = load(path) as PackedScene
 				if found != null:
 					break
-		_scene_cache[model] = found
-	return _scene_cache[model]
+		_scene_cache[external_model] = found
+	return _scene_cache[external_model]
 
 
 static func external_config(model: StringName) -> Dictionary:
-	return EXTERNAL.get(model, {})
+	var external_model := _external_model_name(model)
+	return EXTERNAL.get(external_model, {})
+
+
+static func _external_model_name(model: StringName) -> StringName:
+	if model == &"player_shove":
+		return &"player"
+	if _is_zombie_model(model):
+		return &"zombie"
+	return model
+
+
+static func _is_zombie_model(model: StringName) -> bool:
+	return model in [&"zombie", &"runner", &"brute", &"screamer", &"screamer_scream"]
 
 
 ## Voxel mesh for one animation frame (an Array of slice textures, bottom
