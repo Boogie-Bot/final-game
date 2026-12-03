@@ -39,7 +39,7 @@ func _ready() -> void:
 	add_child(cs)
 	_stack = SpriteStack.new()
 	add_child(_stack)
-	_stack.build(StackModels.get_frames(&"payphone"))
+	_stack.set_model(&"payphone")
 	_stack.set_frame(0)
 	_label = Label.new()
 	_label.position = Vector2(-90, -90)
@@ -52,6 +52,8 @@ func _ready() -> void:
 	_label.z_index = 30
 	_label.visible = false
 	add_child(_label)
+	if Game.main:
+		Game.main.view.mirror_label(_label, 2.0)
 	_ring_loop = Sfx.attach_loop(&"phone_ring", self, 0.0, false)
 
 

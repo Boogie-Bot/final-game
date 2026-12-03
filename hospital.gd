@@ -72,8 +72,7 @@ func _build_visuals() -> void:
 	if is_instance_valid(body):
 		var cross := SpriteStack.new()
 		cross.model = &"hospital_cross"
-		cross.cast_shadow = false
-		cross.position = Vector2(0, -height_px)
+		cross.elevation = height_px
 		body.add_child(cross)
 
 	var center: Vector2 = _building.center
@@ -90,17 +89,9 @@ func _build_visuals() -> void:
 	label.z_index = 50
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(label)
+	main.view.mirror_label(label, 2.6)
 
-	# Ground decal: red circle outline and cross.
-	var decal := Node2D.new()
-	decal.position = _lab
-	decal.z_index = -6
-	decal.draw.connect(func() -> void:
-		decal.draw_arc(Vector2.ZERO, LAB_RADIUS * 0.55, 0.0, TAU, 40, Color(0.85, 0.15, 0.15, 0.7), 4.0)
-		decal.draw_rect(Rect2(-5, -22, 10, 44), Color(0.85, 0.15, 0.15, 0.7))
-		decal.draw_rect(Rect2(-22, -5, 44, 10), Color(0.85, 0.15, 0.15, 0.7)))
-	_root.add_child(decal)
-	decal.queue_redraw()
+	main.view.decal(_lab, Vector2.ONE * 104.0, 0.0, _lab_marking(), main.view.Layer.MARKING)
 
 	var bench := StaticBody2D.new()
 	bench.position = _lab + Vector2(34, -58)
@@ -137,6 +128,24 @@ func _build_visuals() -> void:
 	loop_holder.position = _lab
 	_root.add_child(loop_holder)
 	_loop = Sfx.attach_loop(&"brew_bubble", loop_holder, 0.0, false)
+
+
+## Ground marking at the lab: red circle outline and cross (2 px per texel).
+func _lab_marking() -> ImageTexture:
+	var size := 52
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var red := Color(0.85, 0.15, 0.15, 0.7)
+	var mid := size * 0.5
+	var radius := LAB_RADIUS * 0.55 * 0.5
+	for y in size:
+		for x in size:
+			var p := Vector2(x + 0.5 - mid, y + 0.5 - mid)
+			var on_ring := absf(p.length() - radius) <= 1.0
+			var on_cross := (absf(p.x) <= 2.5 and absf(p.y) <= 11.0) \
+					or (absf(p.y) <= 2.5 and absf(p.x) <= 11.0)
+			if on_ring or on_cross:
+				img.set_pixel(x, y, red)
+	return ImageTexture.create_from_image(img)
 
 
 func _process(delta: float) -> void:

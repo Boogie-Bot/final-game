@@ -157,7 +157,7 @@ func _configure() -> void:
 			_sway = 25.0
 	_frames_normal = StackModels.get_frames(model)
 	if variant != &"walker":
-		stack.build(_frames_normal)
+		stack.set_model(model)
 	if variant == &"screamer":
 		_frames_scream = StackModels.get_frames(&"screamer_scream")
 
@@ -416,7 +416,7 @@ func _on_spotted(seen: Node2D) -> void:
 	_scream_cd = 8.0
 	_scream_t = 1.0
 	if not _frames_scream.is_empty():
-		stack.build(_frames_scream)
+		stack.set_model(&"screamer_scream")
 	_chase_target = seen  # set first so our own hear() ignores the scream
 	Sfx.play(&"scream", global_position)
 	Game.emit_noise(global_position, SCREAM_RADIUS, &"scream")
@@ -425,7 +425,7 @@ func _on_spotted(seen: Node2D) -> void:
 func _end_scream() -> void:
 	_scream_t = 0.0
 	if not _frames_scream.is_empty():
-		stack.build(_frames_normal)
+		stack.set_model(variant)
 
 
 # --- Hearing / lures ---
@@ -565,7 +565,7 @@ func feed(by: Node2D) -> void:
 	if Game.noise_emitted.is_connected(hear):
 		Game.noise_emitted.disconnect(hear)
 	var tw := create_tween()
-	tw.tween_property(stack, "modulate", FED_COLOR, 0.6)
+	tw.tween_property(stack, "tint", FED_COLOR, 0.6)
 	Sfx.play(&"zombie_fed", global_position)
 
 

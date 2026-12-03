@@ -21,7 +21,7 @@ func _ready() -> void:
 	body_entered.connect(_on_body_entered)
 	add_to_group(&"cure_herb" if cure_index >= 0 else &"heal_herb")
 	if cure_index >= 0:
-		stack.build(StackModels.cure_herb(cure_index))
+		stack.build(StackModels.cure_herb(cure_index), StringName("cure_herb_%d" % cure_index))
 		# Cure herbs "sing": louder as you approach.
 		var hum: AudioStreamPlayer2D = Sfx.attach_loop(&"herb_hum_%d" % cure_index, self)
 		hum.max_distance = 1600.0

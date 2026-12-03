@@ -1,0 +1,2 @@
+Unlocked Perks reset option in Esc menu.
+Only get perks in Player mode.

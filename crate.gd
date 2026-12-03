@@ -51,7 +51,7 @@ func interact(body: Node) -> void:
 	opened = true
 	var stack := get_node_or_null("Stack") as SpriteStack
 	if stack:
-		stack.build(StackModels.get_frames(&"crate_open"))
+		stack.set_model(&"crate_open")
 	Sfx.play(&"crate_break", global_position)
 	_splinters()
 	Game.emit_noise(global_position, 380.0, &"crate")
@@ -139,6 +139,8 @@ func _float_text(text: String) -> void:
 	l.custom_minimum_size = Vector2(120, 0)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(l)
+	if Game.main:
+		Game.main.view.mirror_label(l, 1.3)
 	var t := create_tween().set_parallel(true)
 	t.tween_property(l, "position:y", -110.0, 1.4)
 	t.tween_property(l, "modulate:a", 0.0, 0.5).set_delay(0.9)

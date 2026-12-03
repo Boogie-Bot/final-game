@@ -5,7 +5,6 @@ const MAX_PUDDLES := 30
 
 var main
 var _active := false
-var _modulate: CanvasModulate
 var _flash: ColorRect
 var _puddles: Array[Area2D] = []
 var _puddle_timer := 6.0
@@ -22,9 +21,7 @@ func setup(m) -> void:
 
 func _start_rain() -> void:
 	_active = true
-	_modulate = CanvasModulate.new()
-	_modulate.color = Color(0.72, 0.76, 0.86)
-	add_child(_modulate)
+	main.view.set_gloom(true)
 	_rain_layer = CanvasLayer.new()
 	_rain_layer.layer = 4
 	add_child(_rain_layer)
@@ -113,13 +110,13 @@ func _make_puddle(pos: Vector2) -> void:
 	shape.radius = 24.0
 	cs.shape = shape
 	a.add_child(cs)
-	var s := Sprite2D.new()
-	s.texture = StackModels.puddle_texture(randi() % 4)
-	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	s.scale = Vector2.ZERO
-	a.add_child(s)
+	var texture := StackModels.puddle_texture(randi() % 4)
+	var s: MeshInstance3D = main.view.decal(pos, texture.get_size() * 4.0, 0.0, texture,
+		main.view.Layer.PUDDLE)
+	s.scale = Vector3.ONE * 0.001
+	a.tree_exited.connect(s.queue_free)
 	main.add_child(a)
-	create_tween().tween_property(s, "scale", Vector2.ONE * 4.0, 1.2) \
+	create_tween().tween_property(s, "scale", Vector3.ONE, 1.2) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	_puddles.append(a)
 	if _puddles.size() > MAX_PUDDLES:

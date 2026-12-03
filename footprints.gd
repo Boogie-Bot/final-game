@@ -1,5 +1,6 @@
-extends Node2D
+extends Node
 ## Infection trail: survivors leave glowing footprints that zombies can follow.
+## The prints are decals on the 3D ground.
 
 const STEP := 26.0
 const LIFE := 18.0  # visual lifetime: long tail at constant alpha, then a fade
@@ -8,17 +9,14 @@ const FADE_START := 0.65  # fraction of LIFE where the fade-out begins
 const BASE_ALPHA := 0.5
 const MAX_PRINTS := 400
 
-var _prints: Array[Dictionary] = []  # {node: Sprite2D, born: float}
+var _prints: Array[Dictionary] = []  # {node: MeshInstance3D, pos: Vector2, born: float}
+var _main
 var _last: Dictionary = {}  # instance_id -> last print position
 var _side: Dictionary = {}  # instance_id -> bool
 
 
-func _ready() -> void:
-	z_index = -5
-
-
-func setup(_main) -> void:
-	pass
+func setup(main) -> void:
+	_main = main
 
 
 func _now() -> float:
@@ -54,29 +52,24 @@ func _process(_delta: float) -> void:
 	while i < _prints.size():
 		var p: Dictionary = _prints[i]
 		var age := now - float(p.born)
-		var node: Sprite2D = p.node
-		if age >= LIFE or not is_instance_valid(node):
-			if is_instance_valid(node):
-				node.queue_free()
+		var node: MeshInstance3D = p.node
+		if age >= LIFE:
+			node.queue_free()
 			_prints.remove_at(i)
 			continue
-		node.modulate.a = BASE_ALPHA * clampf((1.0 - age / LIFE) / (1.0 - FADE_START), 0.0, 1.0)
+		_main.view.set_decal_color(node, Color(1, 1, 1,
+			BASE_ALPHA * clampf((1.0 - age / LIFE) / (1.0 - FADE_START), 0.0, 1.0)))
 		i += 1
 
 
 func _drop(pos: Vector2, ang: float, left: bool, now: float) -> void:
-	var s := Sprite2D.new()
-	s.texture = StackModels.footprint_texture(left)
-	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	s.scale = Vector2.ONE * 4.0
-	s.global_position = pos
-	s.rotation = ang
-	add_child(s)
-	_prints.append({node = s, born = now})
+	var texture := StackModels.footprint_texture(left)
+	var node: MeshInstance3D = _main.view.decal(pos, texture.get_size() * 4.0, ang, texture,
+		_main.view.Layer.FOOTPRINT, Color(1, 1, 1, BASE_ALPHA), 0.6)
+	_prints.append({node = node, pos = pos, born = now})
 	if _prints.size() > MAX_PRINTS:
 		var old: Dictionary = _prints.pop_front()
-		if is_instance_valid(old.node):
-			old.node.queue_free()
+		old.node.queue_free()
 
 
 ## Newest print younger than TRACK_LIFE within radius, or {}.
@@ -85,10 +78,9 @@ func freshest_near(pos: Vector2, radius: float) -> Dictionary:
 	var best := {}
 	var best_born := -1.0
 	for p in _prints:
-		var node: Sprite2D = p.node
-		if not is_instance_valid(node) or now - float(p.born) >= TRACK_LIFE:
+		if now - float(p.born) >= TRACK_LIFE:
 			continue
-		if node.global_position.distance_to(pos) <= radius and float(p.born) > best_born:
+		if (p.pos as Vector2).distance_to(pos) <= radius and float(p.born) > best_born:
 			best_born = p.born
-			best = {pos = node.global_position, born = p.born}
+			best = {pos = p.pos, born = p.born}
 	return best

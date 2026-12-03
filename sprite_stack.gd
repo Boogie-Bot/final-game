@@ -1,87 +1,126 @@
 class_name SpriteStack
 extends Node2D
-## Renders a fake-3D "sprite stacked" object: a pile of horizontal slice
-## textures, each drawn 1 (scaled) pixel above the previous one. Rotating
-## stack_rotation spins every slice in place, which reads as a 3D rotation
-## from the top-down camera while the world itself stays fixed.
-## Supports multi-frame models (walk cycles) via set_frame/play_walk.
+## The 3D model of something that lives in the 2D simulation.
+##
+## The game logic is 2D (positions, physics, AI); this node sits in that 2D
+## tree and owns the matching 3D model, keeping it glued to its own 2D
+## position: 2D (x, y) px -> 3D (x, 0, y) * StackMesher.WORLD_SCALE metres.
+##
+## The model is either a drop-in scene from res://models/ (see StackMesher) or
+## a voxel mesh built from the old sprite-stack slice art (StackModels).
+## Models face +X at stack_rotation 0, so it can be set straight from a
+## movement vector's angle().
 
 @export var model: StringName = &""
 @export var pixel_scale: float = 4.0
+## Kept for scene compatibility; real shadows come from the 3D sun.
 @export var cast_shadow: bool = true
 
-## Optional material applied to slices (not the shadow); set before build().
-## Slices below material_from_layer keep the default material, so a building's
-## collidable base stays visible even when the x-ray shader cuts the upper
-## floors away.
-var slice_material: Material
-var material_from_layer: int = 0
-
+## Facing, as a 2D angle (radians, 0 = +X, clockwise on the map).
 var stack_rotation: float = 0.0:
 	set(value):
 		stack_rotation = value
-		for s in _slices:
-			s.rotation = value
-		if _shadow:
-			_shadow.rotation = value
+		_apply()
 
-## Vertical offset applied to the slices only, so the shadow stays grounded.
-## Used for walk bobbing and floating items.
+## Vertical offset in 2D pixels, negative = up (walk bobbing, floating items).
 var bob_offset: float = 0.0:
 	set(value):
 		bob_offset = value
-		if _topple_t <= 0.0:  # bobbing is ignored while toppled; rise() re-applies it
-			for i in _slices.size():
-				_slices[i].position.y = -i * pixel_scale + value
+		_apply()
+
+## Height above the ground in 2D pixels (rooftop markers).
+var elevation: float = 0.0:
+	set(value):
+		elevation = value
+		_apply()
+
+## Colour multiplier (fed zombies, car alarm flash, the CPU survivor...).
+var tint: Color = Color.WHITE:
+	set(value):
+		tint = value
+		_apply_tint()
+
+## 0 = solid, 1 = invisible. Buildings fade when they cover the player.
+var transparency: float = 0.0:
+	set(value):
+		transparency = value
+		if _mesh:
+			_mesh.transparency = value
 
 var _frames: Array = []
-var _slices: Array[Sprite2D] = []
-var _shadow: Sprite2D
+var _meshes: Array = []  # one ArrayMesh per frame (voxel models only)
 var _frame: int = 0
 var _walk_time: float = 0.0
 var _topple_t: float = 0.0  # 0 = upright, 1 = lying flat toward _topple_dir
 var _topple_dir := Vector2.DOWN
 var _topple_tween: Tween
+var _flatten: float = 1.0  # vertical squash (collapse)
+
+var _node: Node3D  # the 3D holder, positioned in world space
+var _mesh: MeshInstance3D  # voxel model
+var _external: Node3D  # drop-in model
+var _anim: AnimationPlayer
+var _anim_walk := ""
+var _anim_idle := ""
+var _overlay: StandardMaterial3D
+
+
+func _init() -> void:
+	set_notify_transform(true)
 
 
 func _ready() -> void:
-	if model != &"":
-		build(StackModels.get_frames(model))
+	if model != &"" and _frames.is_empty():
+		set_model(model)
 
 
-func build(frames: Array) -> void:
-	for child in get_children():
-		child.queue_free()
-	_slices.clear()
-	_shadow = null
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_TRANSFORM_CHANGED, NOTIFICATION_ENTER_TREE:
+			_apply()
+		NOTIFICATION_VISIBILITY_CHANGED:
+			if _node:
+				_node.visible = is_visible_in_tree()
+
+
+## Shows the named model: res://models/<name>.* when present, otherwise the
+## voxel version of the sprite-stack art with that name.
+func set_model(model_name: StringName) -> void:
+	build(StackModels.get_frames(model_name), model_name)
+
+
+## Shows a model from slice frames (see StackModels). `model_name` lets a
+## drop-in model from res://models/ take over.
+func build(frames: Array, model_name: StringName = &"") -> void:
+	model = model_name
 	_frames = frames
 	_frame = 0
+	_meshes.clear()
+	if _node:
+		_node.queue_free()
+	_node = null
+	_mesh = null
+	_external = null
+	_anim = null
 	if frames.is_empty() or frames[0].is_empty():
 		return
-	var base: Array = frames[0]
-
-	if cast_shadow:
-		_shadow = Sprite2D.new()
-		_shadow.texture = StackModels.shadow_texture(base[0].get_width(), base[0].get_height())
-		_shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		_shadow.scale = Vector2.ONE * pixel_scale
-		_shadow.position = Vector2(0, 2)
-		_shadow.rotation = stack_rotation
-		add_child(_shadow)
-
-	for i in base.size():
-		var s := Sprite2D.new()
-		s.texture = base[i]
-		if i >= material_from_layer:
-			s.material = slice_material
-		s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		s.scale = Vector2.ONE * pixel_scale
-		s.position = Vector2(0, -i * pixel_scale + bob_offset)
-		s.rotation = stack_rotation
-		add_child(s)
-		_slices.append(s)
-	if _topple_t > 0.0:
-		_apply_topple()
+	_node = Node3D.new()
+	add_child(_node)
+	var voxel := pixel_scale * StackMesher.WORLD_SCALE
+	var y_scale := StackMesher.height_scale(model_name)
+	var scene := StackMesher.external_scene(model_name)
+	if scene != null:
+		_add_external(scene, StackMesher.stack_height(frames[0], voxel, y_scale))
+	else:
+		for frame: Array in frames:
+			_meshes.append(StackMesher.mesh_for(frame, voxel, y_scale))
+		_mesh = MeshInstance3D.new()
+		_mesh.mesh = _meshes[0]
+		_mesh.transparency = transparency
+		_node.add_child(_mesh)
+	_apply()
+	_apply_tint()
+	_node.visible = is_visible_in_tree() if is_inside_tree() else visible
 
 
 func set_frame(index: int) -> void:
@@ -91,41 +130,35 @@ func set_frame(index: int) -> void:
 	if index == _frame:
 		return
 	_frame = index
-	var textures: Array = _frames[index]
-	for i in _slices.size():
-		_slices[i].texture = textures[i]
+	if _mesh:
+		_mesh.mesh = _meshes[index]
 
 
 ## Advances the walk cycle; call every frame while moving.
 func play_walk(delta: float, fps: float = 9.0) -> void:
 	_walk_time += delta * fps
-	set_frame(int(_walk_time))
+	if _anim:
+		_play(_anim_walk, fps / 9.0)
+	else:
+		set_frame(int(_walk_time))
 
 
-## Returns to the neutral standing frame.
+## Returns to the neutral standing pose.
 func stand() -> void:
 	_walk_time = 0.0
-	set_frame(1)
+	if _anim:
+		_play(_anim_idle, 1.0)
+	else:
+		set_frame(1)
 
 
-## Flattens the stack to the ground (used for the player's death).
+## Flattens the model to the ground (death).
 func collapse() -> void:
-	var tween := create_tween().set_parallel(true)
-	for s in _slices:
-		tween.tween_property(s, "position:y", 0.0, 0.4).set_ease(Tween.EASE_IN)
+	create_tween().tween_method(_set_flatten, _flatten, 0.08, 0.4).set_ease(Tween.EASE_IN)
 
 
-# --- Animation API (stubs; the zombie-AI agent implements these) ----------------
-
-## Read-only access to the slice sprites (bottom first).
-func get_slices() -> Array[Sprite2D]:
-	return _slices
-
-
-## Tips the stack over toward world-space `direction` over `duration` seconds
-## (knockdowns, collapsing buildings). Returns the Tween so callers can await it.
-## Slice i slides along direction * i * pixel_scale * t while its vertical lift
-## shrinks by t, so the whole pile lays down toward `direction`.
+## Tips the model over toward 2D `direction` over `duration` seconds
+## (knockdowns). Returns the Tween so callers can await it.
 func topple(direction: Vector2, duration: float) -> Tween:
 	if _topple_tween:
 		_topple_tween.kill()
@@ -136,7 +169,7 @@ func topple(direction: Vector2, duration: float) -> Tween:
 	return _topple_tween
 
 
-## Stands a toppled/collapsed stack back up over `duration` seconds.
+## Stands a toppled model back up over `duration` seconds.
 func rise(duration: float) -> Tween:
 	if _topple_tween:
 		_topple_tween.kill()
@@ -147,14 +180,104 @@ func rise(duration: float) -> Tween:
 
 func _set_topple(t: float) -> void:
 	_topple_t = t
-	_apply_topple()
+	_apply()
 
 
-## Repositions every slice for the current topple progress (also the upright
-## pose, including bob_offset, when progress is 0).
-func _apply_topple() -> void:
-	var t := _topple_t
-	var lift := 1.0 - t
-	var slide := _topple_dir * pixel_scale * t
-	for i in _slices.size():
-		_slices[i].position = Vector2(slide.x * i, slide.y * i - i * pixel_scale * lift + bob_offset * lift)
+func _set_flatten(value: float) -> void:
+	_flatten = value
+	_apply()
+
+
+## Pushes the 2D state onto the 3D holder.
+func _apply() -> void:
+	if _node == null or not is_inside_tree():
+		return
+	var s := StackMesher.WORLD_SCALE
+	var p := global_position
+	# Bobbing is ignored while lying down, like the sprite stacks did.
+	var lift := (elevation - bob_offset * (1.0 - _topple_t)) * s
+	var basis := Basis(Vector3.UP, -stack_rotation)
+	if _topple_t > 0.0:
+		var axis := Vector3(_topple_dir.y, 0.0, -_topple_dir.x)
+		basis = Basis(axis, _topple_t * PI * 0.5) * basis
+	if _flatten != 1.0:
+		basis = basis * Basis.from_scale(Vector3(1.0, _flatten, 1.0))
+	_node.transform = Transform3D(basis, Vector3(p.x * s, lift, p.y * s))
+
+
+func _apply_tint() -> void:
+	if _mesh:
+		_mesh.set_instance_shader_parameter(&"tint", tint)
+	elif _external:
+		# Drop-in models keep their own materials; wash the tint over them.
+		var plain := tint.is_equal_approx(Color.WHITE)
+		if _overlay == null and not plain:
+			_overlay = StandardMaterial3D.new()
+			_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if _overlay:
+			_overlay.albedo_color = Color(tint.r, tint.g, tint.b, 0.0 if plain else 0.4)
+			for visual in _external.find_children("*", "GeometryInstance3D", true, false):
+				(visual as GeometryInstance3D).material_overlay = null if plain else _overlay
+
+
+# --- Drop-in models -------------------------------------------------------------
+
+
+func _add_external(scene: PackedScene, placeholder_height: float) -> void:
+	var instance := scene.instantiate() as Node3D
+	if instance == null:
+		return
+	var config := StackMesher.external_config(model)
+	var box := _visual_aabb(instance, Transform3D.IDENTITY)
+	var target := float(config.get("height", placeholder_height))
+	var fit := target / box.size.y if box.size.y > 0.0001 else 1.0
+	_external = Node3D.new()
+	# glTF models face +Z; stacks face +X.
+	_external.rotation.y = PI * 0.5 + deg_to_rad(float(config.get("yaw_deg", 0.0)))
+	_external.scale = Vector3.ONE * fit
+	var center := box.get_center()
+	instance.position -= Vector3(center.x, box.position.y, center.z)
+	_external.add_child(instance)
+	_node.add_child(_external)
+
+	var players := instance.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty():
+		_anim = players[0]
+		_anim_walk = _find_animation(String(config.get("walk", "walk")))
+		_anim_idle = _find_animation(String(config.get("idle", "idle")))
+		_play(_anim_idle, 1.0)
+
+
+## Bounding box of every visual under `node`, in the scene root's space.
+func _visual_aabb(node: Node, xform: Transform3D) -> AABB:
+	var box := AABB()
+	var local := xform
+	if node is Node3D:
+		local = xform * (node as Node3D).transform
+	if node is VisualInstance3D:
+		box = local * (node as VisualInstance3D).get_aabb()
+	for child in node.get_children():
+		var child_box := _visual_aabb(child, local)
+		if child_box.size == Vector3.ZERO:
+			continue
+		box = child_box if box.size == Vector3.ZERO else box.merge(child_box)
+	return box
+
+
+func _find_animation(wanted: String) -> String:
+	if _anim.has_animation(wanted):
+		return wanted
+	for anim_name in _anim.get_animation_list():
+		if String(anim_name).to_lower().contains(wanted.to_lower()):
+			return anim_name
+	return ""
+
+
+func _play(anim_name: String, speed: float) -> void:
+	if anim_name == "":
+		return
+	_anim.speed_scale = speed
+	if _anim.current_animation != anim_name:
+		_anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
+		_anim.play(anim_name, 0.15)

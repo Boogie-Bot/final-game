@@ -36,7 +36,7 @@ func setup(pos: Vector2, rot: float, color_index: int) -> void:
 
 	_stack = SpriteStack.new()
 	add_child(_stack)
-	_stack.build(StackModels.car(color_index))
+	_stack.build(StackModels.car(color_index), &"car")
 	_stack.stack_rotation = rot
 
 	_trigger = Area2D.new()
@@ -87,13 +87,13 @@ func _process(delta: float) -> void:
 			_noise_timer = 0.5
 			Game.emit_noise(global_position, RADIUS, &"car_alarm")
 		var pulse := 0.5 + 0.5 * sin(_t * 18.0)
-		_stack.modulate = Color(1.0, 1.0, 1.0).lerp(Color(1.9, 1.7, 0.6), pulse)
+		_stack.tint = Color(1.0, 1.0, 1.0).lerp(Color(1.9, 1.7, 0.6), pulse)
 		_ring_t = fmod(_ring_t + delta, 1.0)
 		_ring.queue_redraw()
 		if _alarm_left <= 0.0:
 			_alarm_left = 0.0
 			_cooldown = COOLDOWN
-			_stack.modulate = Color.WHITE
+			_stack.tint = Color.WHITE
 			_ring.visible = false
 			_loop.stop()
 	elif _cooldown > 0.0:

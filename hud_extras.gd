@@ -8,7 +8,7 @@ const ITEM_ORDER: Array[StringName] = [&"bottle", &"tonic", &"zmp"]
 const ROAR_COOLDOWN := 10.0
 const ARROW_TIME := 3.0  # herb-clue arrow: 3 pulses over 3 seconds
 
-const CONTROLS_TEXT := """HUMAN (2D / 3D)
+const CONTROLS_TEXT := """HUMAN
 WASD  move      Shift  sprint
 Space  enter door / open crate / shove
 E  interact
@@ -17,10 +17,10 @@ V  feed herb to zombie
 C  eat herb     F  detonate ZMP
 F1  toggle 80's mode
 
-3D VIEW
-M  toggle 3D view
-Mouse  look around
-Esc  toggle mouse capture
+CAMERA
+M  toggle top-down / first person
+Mouse  look around (first person)
+Esc  free / recapture the mouse (first person)
 
 AS A ZOMBIE
 Space  roar     Shift  lunge
@@ -435,5 +435,5 @@ func _set_pause_menu_open(open: bool) -> void:
 		var should_recapture := _mouse_captured_before_pause
 		_mouse_captured_before_pause = false
 		if should_recapture and _main != null \
-				and _main.first_person != null and _main.first_person.active:
+				and _main.view != null and _main.view.first_person:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

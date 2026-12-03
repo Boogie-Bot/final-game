@@ -14,15 +14,8 @@ func launch(from: Vector2, target: Node2D) -> void:
 	_launch_origin = from
 	z_index = 10
 	_stack = SpriteStack.new()
-	_stack.cast_shadow = false
 	add_child(_stack)
-	_stack.build(StackModels.get_frames(&"bottle"))
-	var shadow := Sprite2D.new()
-	shadow.texture = StackModels.shadow_texture(8, 5)
-	shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	shadow.scale = Vector2.ONE * 4.0
-	shadow.z_index = -1
-	add_child(shadow)
+	_stack.set_model(&"bottle")
 	var destination := target.global_position
 	var t := create_tween()
 	t.tween_method(func(v: float) -> void:
@@ -31,7 +24,6 @@ func launch(from: Vector2, target: Node2D) -> void:
 		global_position = from.lerp(target_position, v)
 		_stack.bob_offset = -sin(v * PI) * ARC - 4.0
 		_stack.stack_rotation = v * TAU * 3.0
-		shadow.scale = Vector2.ONE * (4.0 - sin(v * PI) * 1.2)
 		, 0.0, 1.0, FLIGHT)
 	t.tween_callback(_land.bind(target))
 

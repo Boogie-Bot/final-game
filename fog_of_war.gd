@@ -1,6 +1,7 @@
 class_name FogOfWar
 extends Sprite2D
-## Covers the map in near-black fog and permanently reveals a soft-edged
+## Drawn in 2D over the top-down 3D view (which frames exactly what the 2D
+## camera frames). Covers the map in near-black fog and permanently reveals a soft-edged
 ## circle around the player as they explore. One fog pixel = PX world pixels;
 ## the low-res texture is scaled up with linear filtering for smooth edges.
 
@@ -121,7 +122,8 @@ func _hard_radius() -> float:
 	return maxf(view.y * 0.49 - FADE_BAND, CLEAR_RADIUS)
 
 
-func first_person_vision_range() -> Vector2:
+## (clear radius, fully fogged radius) around the player, in px.
+func vision_range() -> Vector2:
 	var radius := _hard_radius() if not persistent else clear_radius
 	return Vector2(radius, radius + FADE_BAND)
 

@@ -1,6 +1,10 @@
 extends Node2D
 ## Builds the city (ground, roads, buildings, props), spawns entities,
 ## manages fog of war and the periodic zombie spawner.
+##
+## This 2D tree is the simulation. It is drawn in 3D: `view` (world_view.gd)
+## owns the camera and ground, and every SpriteStack owns its 3D model. What
+## is still drawn in 2D here (fog, labels, rings, particles) is an overlay.
 
 const CELL := 48.0
 const COLS := 50
@@ -27,8 +31,6 @@ const DIFFICULTIES := [
 	[2, 5.0 / 3.0, 7.0, 105.0, SPAWN_INTERVAL],
 	[1, 3.0, 5.0, 90.0, SPAWN_INTERVAL * 4.0 / 3.0],  # 3/4 the spawn rate
 ]
-
-const XRAY_SHADER := preload("res://building_xray.gdshader")
 
 # [center, canvas_width, canvas_depth, height_layers, style]
 const BUILDINGS := [
@@ -124,7 +126,7 @@ const MINIMAP_SCRIPT := preload("res://minimap.gd")
 const HUD_EXTRAS_SCRIPT := preload("res://hud_extras.gd")
 const END_SCREEN_SCRIPT := preload("res://end_screen.gd")
 const RETRO_SCRIPT := preload("res://retro.gd")
-const FIRST_PERSON_SCRIPT := preload("res://first_person_view.gd")
+const VIEW_SCRIPT := preload("res://world_view.gd")
 
 const BUILDING_LAYER := 8  # collision layer 4: the zombie player (mask 1) walks through
 
@@ -139,7 +141,7 @@ var fog: FogOfWar
 ## HERB_CLEARANCE px of open space from all of them so they are never covered.
 var static_obstacles: Array = []
 ## One entry per building: {index, body, stack, rect, occluded, center, size, height_px,
-## canvas_w, canvas_d, alive, kind, mat, xray}
+## canvas_w, canvas_d, alive, kind, xray}
 var buildings: Array[Dictionary] = []
 var footprints: Node
 var weather: Node
@@ -154,7 +156,8 @@ var minimap: Control
 var hud_extras: Control
 var end_screen: Control
 var retro: CanvasLayer
-var first_person: Node
+## The 3D renderer (world_view.gd): camera modes, ground planes and decals.
+var view: Node
 
 var _spawn_interval: float = SPAWN_INTERVAL
 var _npc_survivor_drain: float = 9.0
@@ -169,6 +172,9 @@ var _survivor: Node = null
 func _ready() -> void:
 	Game.reset_run()
 	Game.main = self
+	view = VIEW_SCRIPT.new()
+	add_child(view)
+	view.setup(self)
 	_make_ground()
 	_make_walls()
 	_make_buildings()
@@ -215,10 +221,6 @@ func _ready() -> void:
 	add_child(retro)
 	retro.setup(self)
 
-	first_person = FIRST_PERSON_SCRIPT.new()
-	add_child(first_person)
-	first_person.setup(self)
-
 
 func _add_system(script: Script) -> Node:
 	var n := Node.new()
@@ -263,38 +265,15 @@ func map_rect() -> Rect2:
 	return Rect2(0, 0, COLS * CELL, ROWS * CELL)
 
 
-func first_person_world_data() -> Dictionary:
-	return {
-		map_rect = map_rect(),
-		parks = PARKS,
-		vertical_roads = VROADS,
-		horizontal_roads = HROADS,
-		road_half = ROAD_HALF,
-		buildings = buildings,
-		cars = CARS,
-		trees = TREES,
-		alley = start_alley.call("first_person_scene_data"),
-		interiors = interiors.call("first_person_scene_data"),
-	}
-
-
-func first_person_vision_range() -> Vector2:
-	if interiors != null and bool(interiors.call("is_inside")):
-		var interior_range: Vector2 = interiors.call("first_person_vision_range")
-		return interior_range
-	return fog.first_person_vision_range()
-
-
-func first_person_movement_direction() -> Vector2:
-	if first_person != null and bool(first_person.get("active")):
-		var direction: Vector2 = first_person.call("movement_direction")
-		return direction
-	return Input.get_vector("Left", "Right", "Up", "Down")
+## How far the player sees, as (full-visibility radius, fade-out radius) in px;
+## zero when unlimited. Drives the first-person distance fog.
+func vision_range() -> Vector2:
+	if interiors != null and interiors.is_inside():
+		return interiors.vision_range()
+	return fog.vision_range()
 
 
 func _process(delta: float) -> void:
-	RenderingServer.global_shader_parameter_set(&"player_pos", player.global_position)
-	_update_building_xray(delta)
 	if not Game.started or player.dead:
 		return
 	_spawn_timer -= delta
@@ -307,27 +286,21 @@ func _process(delta: float) -> void:
 
 
 func _make_ground() -> void:
-	_ground_sprite(StackModels.concrete_texture(), Rect2(0, 0, COLS * CELL, ROWS * CELL), -10)
+	# Roads are split at the crossings so the two directions never overlap.
+	view.ground(Rect2(0, 0, COLS * CELL, ROWS * CELL), StackModels.concrete_texture(), view.Layer.BASE)
 	for park in PARKS:
-		_ground_sprite(StackModels.grass_texture(), park, -9)
+		view.ground(park, StackModels.grass_texture(), view.Layer.PARK)
 	for vx in VROADS:
-		_ground_sprite(StackModels.road_texture(true), Rect2(vx - ROAD_HALF, 0, 96, ROWS * CELL), -8)
-	for hy in HROADS:
-		_ground_sprite(StackModels.road_texture(false), Rect2(0, hy - ROAD_HALF, COLS * CELL, 96), -8)
+		view.ground(Rect2(vx - ROAD_HALF, 0, 96, ROWS * CELL), StackModels.road_texture(true),
+			view.Layer.ROAD)
+	var x0 := 0.0
+	for vx: float in VROADS + [COLS * CELL + ROAD_HALF]:
+		for hy in HROADS:
+			view.ground(Rect2(x0, hy - ROAD_HALF, vx - ROAD_HALF - x0, 96),
+				StackModels.road_texture(false), view.Layer.ROAD)
+		x0 = vx + ROAD_HALF
 
 
-func _ground_sprite(tex: ImageTexture, rect: Rect2, z: int) -> void:
-	var sprite := Sprite2D.new()
-	sprite.texture = tex
-	sprite.centered = false
-	sprite.region_enabled = true
-	sprite.region_rect = Rect2(Vector2.ZERO, rect.size / 4.0)
-	sprite.scale = Vector2(4, 4)
-	sprite.position = rect.position
-	sprite.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sprite.z_index = z
-	add_child(sprite)
 
 
 # --- Static city --------------------------------------------------------------
@@ -364,7 +337,6 @@ func _make_walls() -> void:
 func _wall_stack(pos: Vector2) -> void:
 	var stack := SpriteStack.new()
 	stack.model = &"wall"
-	stack.cast_shadow = false
 	stack.position = pos
 	add_child(stack)
 
@@ -418,13 +390,7 @@ func _make_buildings() -> void:
 			collider.shape = shape
 		body.add_child(collider)
 
-		var mat := ShaderMaterial.new()
-		mat.shader = XRAY_SHADER
-
 		var stack := SpriteStack.new()
-		stack.cast_shadow = false
-		stack.slice_material = mat
-		stack.material_from_layer = 8  # ground floors never x-ray: we collide with them
 		body.add_child(stack)
 		# b[4] picks the design (0-3); color cycles through all 16 wall colors.
 		stack.build(StackModels.building(w, d, height_layers, (i * 7 + int(b[4])) % 16, b[4]))
@@ -444,8 +410,7 @@ func _make_buildings() -> void:
 			canvas_d = d,
 			alive = true,
 			kind = &"normal",
-			mat = mat,
-			xray = 0.0,
+			xray = 0.0,  # 0..1 see-through fade, driven by the view
 		})
 
 
@@ -467,24 +432,6 @@ func _building_fits(center: Vector2, dim: Vector2, index: int, rects: Array[Rect
 		if j != index and rect.intersects(rects[j]):
 			return false
 	return true
-
-
-## Fades in the see-through circle on any building whose sprite stack is
-## currently drawn over the player (player behind it, within its footprint).
-func _update_building_xray(delta: float) -> void:
-	var p := player.global_position
-	for info in buildings:
-		if not info.alive:
-			continue
-		var c: Vector2 = info.center
-		var half: Vector2 = info.size / 2.0
-		var behind: bool = absf(p.x - c.x) < half.x + 110.0 \
-			and p.y < c.y + half.y \
-			and p.y > c.y - half.y - info.height_px
-		var target := 1.0 if behind else 0.0
-		if not is_equal_approx(info.xray, target):
-			info.xray = move_toward(info.xray, target, 6.0 * delta)
-			info.mat.set_shader_parameter(&"active", info.xray)
 
 
 func _make_props() -> void:

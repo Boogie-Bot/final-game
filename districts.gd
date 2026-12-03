@@ -2,6 +2,9 @@ extends Node
 ## District flavor: a faint tint per map quadrant, a few themed props, street
 ## signs at every intersection, and the "entering <district>" announcement.
 ##
+## The tint is blended in linear light in 3D, which reads much stronger than
+## the old 2D blend did, hence the low alpha.
+##
 ## Street sign placement: each sign tries the corner-sidewalk offsets in
 ## SIGN_OFFSETS and takes the first spot with walkable clearance from
 ## streetlights, buildings, trees and other solid props. If none is clear the
@@ -13,7 +16,7 @@ const SIGN_OFFSETS: Array[Vector2] = [
 	Vector2(-150, -60), Vector2(150, -60), Vector2(-150, 60), Vector2(150, 60),
 	Vector2(-60, -150), Vector2(60, -150), Vector2(-60, 150), Vector2(60, 150),
 ]
-const TINT_ALPHA := 0.10
+const TINT_ALPHA := 0.04
 const PROPS_PER_DISTRICT := 9
 
 ## World positions of every blocking prop placed here (cans, dumpsters, signs),
@@ -67,16 +70,12 @@ func _make_tints() -> void:
 	var half_w: float = main.COLS * main.CELL / 2.0
 	var half_h: float = main.ROWS * main.CELL / 2.0
 	for i in 4:
-		var rect := ColorRect.new()
-		rect.position = Vector2((i % 2) * half_w, (i / 2) * half_h)
-		rect.size = Vector2(half_w, half_h)
+		var rect := Rect2((i % 2) * half_w, (i / 2) * half_h, half_w, half_h)
 		var c: Color = Game.DISTRICT_COLORS[i]
 		if i == 3:
 			c = Color(0.92, 0.95, 1.0)  # Mercy Hill: clean and pale
-		rect.color = Color(c, TINT_ALPHA if i != 3 else 0.08)
-		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rect.z_index = -10
-		_root.add_child(rect)
+		main.view.ground(rect, null, main.view.Layer.TINT, 4.0,
+			Color(c, TINT_ALPHA if i != 3 else 0.03))
 
 
 # --- Props --------------------------------------------------------------------
@@ -177,14 +176,8 @@ func _stain(pos: Vector2) -> void:
 			var ny := (y - h / 2.0 + 0.5) / (h / 2.0)
 			if nx * nx + ny * ny < 0.9 + sin(x * 3.1 + y * 1.7) * 0.15:
 				img.set_pixel(x, y, tone)
-	var sprite := Sprite2D.new()
-	sprite.texture = ImageTexture.create_from_image(img)
-	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sprite.scale = Vector2.ONE * randf_range(3.0, 6.0)
-	sprite.rotation = randf() * TAU
-	sprite.position = pos
-	sprite.z_index = -10  # added after the tint, so it draws over it
-	_root.add_child(sprite)
+	main.view.decal(pos, Vector2(w, h) * randf_range(3.0, 6.0), randf() * TAU,
+		ImageTexture.create_from_image(img), main.view.Layer.STAIN)
 
 
 func _neon_lights(quad: Rect2) -> void:
@@ -276,6 +269,7 @@ func _make_signs() -> void:
 			label.z_index = 50
 			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_root.add_child(label)
+			main.view.mirror_label(label, 2.6)
 
 
 ## True when a sign pole at `pos` leaves a walkable gap (wider than any

@@ -117,10 +117,3 @@ RetroToggle={
 
 rendering_device/driver.windows="d3d12"
 rendering_device/driver.macos="vulkan"
-
-[shader_globals]
-
-player_pos={
-"type": "vec2",
-"value": Vector2(0, 0)
-}

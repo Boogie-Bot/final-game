@@ -33,7 +33,7 @@ var _desired_dir := Vector2.ZERO
 
 
 func _ready() -> void:
-	stack.modulate = Color(0.78, 0.88, 1.05)  # bluish tint to tell them apart
+	stack.tint = Color(0.78, 0.88, 1.05)  # bluish tint to tell them apart
 
 
 func _physics_process(delta: float) -> void:
@@ -215,6 +215,6 @@ func _die() -> void:
 	dead = true
 	velocity = Vector2.ZERO
 	remove_from_group("survivor")
-	stack.modulate = Color(0.55, 0.65, 0.5)
+	stack.tint = Color(0.55, 0.65, 0.5)
 	stack.collapse()
 	died.emit()

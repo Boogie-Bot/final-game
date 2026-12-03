@@ -40,25 +40,12 @@ func is_inside() -> bool:
 	return _current >= 0
 
 
-func first_person_vision_range() -> Vector2:
+## (clear radius, fully dark radius) of the indoor vision circle, in px.
+func vision_range() -> Vector2:
 	if not is_inside():
 		return Vector2.ZERO
 	var radius := VISION_RADIUS * (1.3 if Game.perks.get("long_vision", false) else 1.0)
 	return Vector2(radius * 0.7, radius)
-
-
-func first_person_scene_data() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for room in _rooms:
-		result.append({
-			"rect": room.rect,
-			"entry": room.entry,
-			"safe": room.safe,
-			"style": room.style,
-			"name": room.name,
-			"furniture": room.furniture,
-		})
-	return result
 
 
 # --- Setup --------------------------------------------------------------------
@@ -115,25 +102,14 @@ func _build_room(i: int, b: Dictionary, is_safe: bool) -> void:
 		name = "Safe House" if is_safe else NAMES[i % NAMES.size()],
 		populated = false,
 		blocked = [],
-		furniture = [],
 	}
 	_rooms.append(room)
 	var holder := Node2D.new()
 	holder.name = "Room%d" % i
 	_root.add_child(holder)
 
-	# Floor
-	var floor_sprite := Sprite2D.new()
-	floor_sprite.texture = StackModels.interior_floor_texture(style)
-	floor_sprite.centered = false
-	floor_sprite.region_enabled = true
-	floor_sprite.region_rect = Rect2(Vector2.ZERO, size / 4.0)
-	floor_sprite.scale = Vector2(4, 4)
-	floor_sprite.position = origin
-	floor_sprite.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	floor_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	floor_sprite.z_index = -5
-	holder.add_child(floor_sprite)
+	main.view.ground(rect.grow(TILE), StackModels.interior_floor_texture(style),
+		main.view.Layer.BASE)
 
 	_build_walls(holder, rect)
 	_build_exit(holder, i, rect)
@@ -174,7 +150,6 @@ func _build_walls(holder: Node2D, rect: Rect2) -> void:
 func _wall_stack(holder: Node2D, pos: Vector2) -> void:
 	var stack := SpriteStack.new()
 	stack.model = &"wall"
-	stack.cast_shadow = false
 	stack.position = pos
 	holder.add_child(stack)
 
@@ -182,13 +157,8 @@ func _wall_stack(holder: Node2D, pos: Vector2) -> void:
 ## West-wall doorway: dark opening, light spill and the exit trigger.
 func _build_exit(holder: Node2D, i: int, rect: Rect2) -> void:
 	var door_y: float = rect.position.y + rect.size.y / 2.0
-	var dark := ColorRect.new()
-	dark.color = Color(0.03, 0.02, 0.02)
-	dark.position = Vector2(rect.position.x - TILE, door_y - TILE)
-	dark.size = Vector2(TILE, TILE * 2.0)
-	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dark.z_index = 2
-	holder.add_child(dark)
+	main.view.box(Rect2(rect.position.x - TILE, door_y - TILE, TILE, TILE * 2.0),
+		2.8, Color(0.03, 0.02, 0.02))
 	_light_spill(holder, Vector2(rect.position.x + 30.0, door_y), Color(1.0, 0.85, 0.5, 0.45), 1.0)
 
 	var area := Area2D.new()
@@ -236,7 +206,6 @@ func _build_furniture(holder: Node2D, room: Dictionary, style: int) -> void:
 		models = [&"hospital_bed", &"hospital_bed", &"shelf", &"table"]
 	var count := randi_range(8, 12)
 	var placed: Array[Vector2] = []
-	var furniture: Array[Dictionary] = []
 	var inner := rect.grow(-90.0)
 	for n in count:
 		for attempt in 40:
@@ -267,10 +236,8 @@ func _build_furniture(holder: Node2D, room: Dictionary, style: int) -> void:
 			stack.stack_rotation = rotation
 			body.add_child(stack)
 			holder.add_child(body)
-			furniture.append({"position": p, "model": model, "rotation": rotation})
 			break
 	room.blocked = placed
-	room.furniture = furniture
 
 
 ## Door visuals and trigger on the building's east face.
@@ -278,13 +245,7 @@ func _build_door(i: int, b: Dictionary, is_safe: bool) -> void:
 	var center: Vector2 = b.center
 	var size: Vector2 = b.size
 	var door := center + Vector2(size.x / 2.0, 0.0)
-	var dark := ColorRect.new()
-	dark.color = Color(0.04, 0.03, 0.03)
-	dark.position = door + Vector2(-5, -26)
-	dark.size = Vector2(12, 52)
-	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dark.z_index = 2
-	_root.add_child(dark)
+	main.view.box(Rect2(door + Vector2(-3, -26), Vector2(8, 52)), 1.9, Color(0.04, 0.03, 0.03))
 	var spill_color := Color(0.5, 1.0, 0.55, 0.35) if is_safe else Color(1.0, 0.8, 0.45, 0.35)
 	_light_spill(_root, door + Vector2(22, 0), spill_color, 0.8)
 
@@ -293,8 +254,7 @@ func _build_door(i: int, b: Dictionary, is_safe: bool) -> void:
 		if is_instance_valid(body):
 			var marker := SpriteStack.new()
 			marker.model = &"safehouse_marker"
-			marker.cast_shadow = false
-			marker.position = Vector2(0, -float(b.height_px))
+			marker.elevation = float(b.height_px)
 			body.add_child(marker)
 		var label := Label.new()
 		label.text = "SAFE"
@@ -308,6 +268,7 @@ func _build_door(i: int, b: Dictionary, is_safe: bool) -> void:
 		label.z_index = 50
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_root.add_child(label)
+		main.view.mirror_label(label, 2.4)
 
 	var area := Area2D.new()
 	area.collision_layer = 0
@@ -438,6 +399,7 @@ func _update_prompt() -> void:
 		_prompt.z_index = 110
 		_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		main.add_child(_prompt)
+		main.view.mirror_label(_prompt, 1.0)
 	var p = main.player
 	_prompt.visible = _cooldown <= 0.0 and not _door_at(p).is_empty()
 	if _prompt.visible:

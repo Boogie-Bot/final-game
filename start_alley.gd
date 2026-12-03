@@ -57,31 +57,13 @@ func alley_rect() -> Rect2:
 	return ALLEY_RECT
 
 
-func first_person_scene_data() -> Dictionary:
-	return {"floor": FLOOR, "doors": DOORS, "props": ALLEY_PROPS}
-
-
 # --- Build --------------------------------------------------------------------
 
 
 func _make_ground() -> void:
-	_tile(StackModels.concrete_texture(), FLOOR, -5)
+	main.view.ground(FLOOR.grow(TILE), StackModels.concrete_texture(), main.view.Layer.BASE)
 	var strip := Rect2(FLOOR.get_center().x - 72.0, FLOOR.position.y, 144.0, FLOOR.size.y)
-	_tile(StackModels.road_texture(true), strip, -4)
-
-
-func _tile(tex: ImageTexture, rect: Rect2, z: int) -> void:
-	var sprite := Sprite2D.new()
-	sprite.texture = tex
-	sprite.centered = false
-	sprite.region_enabled = true
-	sprite.region_rect = Rect2(Vector2.ZERO, rect.size / 4.0)
-	sprite.scale = Vector2(4, 4)
-	sprite.position = rect.position
-	sprite.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sprite.z_index = z
-	_root.add_child(sprite)
+	main.view.ground(strip, StackModels.road_texture(true), main.view.Layer.ROAD)
 
 
 func _make_walls() -> void:
@@ -114,7 +96,6 @@ func _make_walls() -> void:
 func _wall_stack(pos: Vector2) -> void:
 	var stack := SpriteStack.new()
 	stack.model = &"wall"
-	stack.cast_shadow = false
 	stack.position = pos
 	_root.add_child(stack)
 
@@ -139,7 +120,6 @@ func _make_doors() -> void:
 		var x: float = d.x
 		var door := SpriteStack.new()
 		door.model = d.model
-		door.cast_shadow = false
 		door.position = Vector2(x, FLOOR.position.y + 6.0)  # unrotated: face on the south side
 		_root.add_child(door)
 
@@ -148,6 +128,7 @@ func _make_doors() -> void:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.z_index = 50
+		main.view.mirror_label(label, 3.4)
 
 		var area := Area2D.new()
 		area.collision_layer = 0
@@ -199,6 +180,7 @@ func _label(text: String, pos: Vector2, size: Vector2, font_size: int, color: Co
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.z_index = -3
 	if boxed:
+		main.view.mirror_label(label, 1.4)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.05, 0.05, 0.08, 0.6)
 		sb.set_content_margin_all(8)

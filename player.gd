@@ -97,7 +97,7 @@ func _physics_process(delta: float) -> void:
 		outside_position = global_position
 	_tick_timers(delta)
 
-	var direction: Vector2 = Game.main.first_person_movement_direction() if Game.main != null \
+	var direction: Vector2 = Game.main.view.movement_direction() if Game.main != null \
 			else Input.get_vector("Left", "Right", "Up", "Down")
 	if rooted:
 		direction = Vector2.ZERO
@@ -263,7 +263,7 @@ func _shove() -> void:
 		dir = (target.global_position - global_position).normalized()
 	stack.stack_rotation = dir.angle()
 	_shove_anim = 0.0
-	stack.build(StackModels.get_frames(&"player_shove"))
+	stack.set_model(&"player_shove")
 	stack.set_frame(0)
 	if target and target.has_method("knock_down"):
 		var already: bool = target.has_method("is_down") and target.is_down()
@@ -279,7 +279,7 @@ func _update_shove_anim(delta: float) -> void:
 	var total := 0.35
 	if _shove_anim >= total:
 		_shove_anim = -1.0
-		stack.build(StackModels.get_frames(&"zombie" if is_zombie else &"player"))
+		stack.set_model(&"zombie" if is_zombie else &"player")
 		return
 	stack.set_frame(mini(int(_shove_anim / total * 3.0), 2))
 
@@ -561,7 +561,7 @@ func _turn_zombie() -> void:
 	collision_mask = 1  # zombie parkour: shamble through buildings
 	Game.stats.time_as_human = Game.run_time
 	_shove_anim = -1.0
-	stack.build(StackModels.get_frames(&"zombie"))
+	stack.set_model(&"zombie")
 	_shake_strength = 12.0
 	_was_in_building = Game.main != null and Game.main.has_method("point_in_building") \
 			and Game.main.point_in_building(global_position)
