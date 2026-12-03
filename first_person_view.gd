@@ -6,6 +6,18 @@ const PLAYER_EYE_HEIGHT := 1.58
 const LOOK_SENSITIVITY := 0.0025
 const ENVIRONMENT_BACKGROUND := Color(0.035, 0.055, 0.075)
 const MAX_VIEW_DISTANCE := 4000.0
+const CHARACTER_FACING_OFFSET := PI
+const CHARACTER_MODEL_PATH := "res://New 3D Characters,Zombies,and animations/Model/characterMedium.fbx"
+const CHARACTER_ANIMATION_PATHS := {
+	"idle": "res://New 3D Characters,Zombies,and animations/Animations/idle.fbx",
+	"run": "res://New 3D Characters,Zombies,and animations/Animations/run.fbx",
+}
+const CHARACTER_SKIN_PATHS := {
+	"survivor_male": "res://New 3D Characters,Zombies,and animations/Skins/survivorMaleB.png",
+	"survivor_female": "res://New 3D Characters,Zombies,and animations/Skins/survivorFemaleA.png",
+	"zombie_a": "res://New 3D Characters,Zombies,and animations/Skins/zombieA.png",
+	"zombie_c": "res://New 3D Characters,Zombies,and animations/Skins/zombieC.png",
+}
 const BUILDING_COLORS := [
 	Color(0.28, 0.32, 0.38), Color(0.36, 0.31, 0.27),
 	Color(0.31, 0.36, 0.33), Color(0.38, 0.35, 0.29),
@@ -28,6 +40,13 @@ var _camera_back_distance: float = 3.0
 var _entity_refresh: float = 0.0
 var _entity_nodes: Dictionary = {}
 var _building_nodes: Array[Dictionary] = []
+var _character_model_scene: PackedScene
+var _character_animations: Dictionary = {}
+var _character_animation_root: NodePath
+var _character_skins: Dictionary = {}
+var _character_skin_materials: Dictionary = {}
+var _player_character: Dictionary = {}
+var _character_assets_loaded: bool = false
 
 
 func setup(game: Node2D) -> void:
@@ -86,7 +105,6 @@ func _create_viewport() -> void:
 	_camera.current = true
 	_camera.fov = 82.0
 	_world_root.add_child(_camera)
-	_add_player_hands()
 	_add_hud()
 
 
@@ -121,25 +139,205 @@ func _add_hud() -> void:
 	overlay.add_child(controls)
 
 
-func _add_player_hands() -> void:
-	var hand_material := _material(Color(0.22, 0.25, 0.29))
-	var skin_material := _material(Color(0.68, 0.48, 0.34))
-	for side in [-1.0, 1.0]:
-		var arm := MeshInstance3D.new()
-		var sleeve := BoxMesh.new()
-		sleeve.size = Vector3(0.23, 0.2, 0.62)
-		arm.mesh = sleeve
-		arm.material_override = hand_material
-		arm.position = Vector3(side * 0.28, -0.34, -0.62)
-		_camera.add_child(arm)
+func _load_character_assets() -> void:
+	_character_model_scene = load(CHARACTER_MODEL_PATH) as PackedScene
+	if _character_model_scene == null:
+		push_error("Could not load 3D character model: " + CHARACTER_MODEL_PATH)
+	for skin_name: String in CHARACTER_SKIN_PATHS:
+		var skin_path: String = CHARACTER_SKIN_PATHS[skin_name]
+		var skin := load(skin_path) as Texture2D
+		if skin == null:
+			push_error("Could not load 3D character skin: " + skin_path)
+		else:
+			_character_skins[skin_name] = skin
+	for animation_name: String in CHARACTER_ANIMATION_PATHS:
+		_load_character_animation(animation_name, CHARACTER_ANIMATION_PATHS[animation_name])
 
-		var hand := MeshInstance3D.new()
-		var hand_mesh := BoxMesh.new()
-		hand_mesh.size = Vector3(0.18, 0.13, 0.16)
-		hand.mesh = hand_mesh
-		hand.material_override = skin_material
-		hand.position = Vector3(side * 0.28, -0.31, -0.94)
-		_camera.add_child(hand)
+
+func _load_character_animation(animation_name: String, path: String) -> void:
+	var animation_scene := load(path) as PackedScene
+	if animation_scene == null:
+		push_error("Could not load 3D character animation scene: " + path)
+		return
+	var source_root := animation_scene.instantiate()
+	var source_player := _find_animation_player(source_root)
+	if source_player == null:
+		push_error("3D character animation has no AnimationPlayer: " + path)
+		source_root.free()
+		return
+	for source_animation_name: StringName in source_player.get_animation_list():
+		if String(source_animation_name).to_lower().contains("reset"):
+			continue
+		var source_animation := source_player.get_animation(source_animation_name)
+		if source_animation == null:
+			continue
+		var animation := source_animation.duplicate(true) as Animation
+		if animation == null:
+			continue
+		animation.loop_mode = Animation.LOOP_LINEAR
+		if _character_animations.is_empty():
+			_character_animation_root = source_player.root_node
+		elif _character_animation_root != source_player.root_node:
+			push_error("Idle and run animations use different animation roots.")
+		_character_animations[animation_name] = animation
+		break
+	if not _character_animations.has(animation_name):
+		push_error("No usable animation clip found in: " + path)
+	source_root.free()
+
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child: Node in node.get_children():
+		var animation_player := _find_animation_player(child)
+		if animation_player != null:
+			return animation_player
+	return null
+
+
+func _create_player_character() -> void:
+	var player: CharacterBody2D = _main.get("player")
+	if player == null:
+		return
+	var skin: Texture2D = _character_skins.get("survivor_male")
+	if player.get("is_zombie") == true:
+		skin = _character_skins.get("zombie_a")
+	_player_character = _create_character_actor(skin, true)
+	_update_player_character()
+
+
+func _create_character_actor(skin: Texture2D, is_player: bool = false) -> Dictionary:
+	var marker := Node3D.new()
+	marker.name = "Character3D"
+	marker.scale = Vector3.ONE * 0.5
+	_world_root.add_child(marker)
+	if _character_model_scene == null:
+		_add_character_placeholder(marker, is_player)
+		return {"marker": marker, "character": true}
+	var model := _character_model_scene.instantiate() as Node3D
+	if model == null:
+		push_error("The 3D character scene root is not a Node3D.")
+		_add_character_placeholder(marker, is_player)
+		return {"marker": marker, "character": true}
+	marker.add_child(model)
+	var animation_player := _find_animation_player(model)
+	if animation_player == null:
+		animation_player = AnimationPlayer.new()
+		animation_player.root_node = _character_animation_root \
+				if not _character_animation_root.is_empty() else NodePath("..")
+		model.add_child(animation_player)
+	var animation_library: AnimationLibrary
+	if animation_player.has_animation_library(&""):
+		animation_library = animation_player.get_animation_library(&"")
+	else:
+		animation_library = AnimationLibrary.new()
+		var error := animation_player.add_animation_library(&"", animation_library)
+		if error != OK:
+			push_error("Could not add the 3D character animation library.")
+	for animation_name: String in _character_animations:
+		if animation_library.has_animation(animation_name):
+			animation_library.remove_animation(animation_name)
+		var error := animation_library.add_animation(animation_name,
+			_character_animations[animation_name])
+		if error != OK:
+			push_error("Could not attach the 3D character animation: " + animation_name)
+	if skin != null:
+		_apply_character_skin(model, skin)
+	var actor := {
+		"marker": marker,
+		"model": model,
+		"animation_player": animation_player,
+		"skin": skin,
+		"is_player": is_player,
+		"character": true,
+	}
+	if is_player:
+		_hide_character_head(actor)
+	return actor
+
+
+func _add_character_placeholder(marker: Node3D, is_player: bool) -> void:
+	var mesh_instance := MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.32 if is_player else 0.28
+	capsule.height = 1.7
+	mesh_instance.mesh = capsule
+	mesh_instance.position.y = 0.85
+	mesh_instance.material_override = _material(
+		Color(0.35, 0.58, 0.75) if not is_player else Color(0.68, 0.48, 0.34))
+	marker.add_child(mesh_instance)
+
+
+func _apply_character_skin(model: Node3D, skin: Texture2D) -> void:
+	if skin == null:
+		push_error("3D character skin resource is unavailable.")
+		return
+	var material: StandardMaterial3D = _character_skin_materials.get(skin)
+	if material == null:
+		material = StandardMaterial3D.new()
+		material.albedo_texture = skin
+		material.roughness = 0.82
+		_character_skin_materials[skin] = material
+	for node: Node in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := node as MeshInstance3D
+		mesh_instance.material_override = material
+
+
+func _set_character_skin(actor: Dictionary, skin: Texture2D) -> void:
+	if skin == null or actor.get("skin") == skin:
+		return
+	var model: Node3D = actor.get("model")
+	if model == null:
+		return
+	_apply_character_skin(model, skin)
+	actor["skin"] = skin
+
+
+func _hide_character_head(actor: Dictionary) -> void:
+	var model: Node3D = actor.get("model")
+	if model == null:
+		return
+	for node: Node in model.find_children("*", "Skeleton3D", true, false):
+		var skeleton := node as Skeleton3D
+		var head_bone := skeleton.find_bone("Head")
+		if head_bone >= 0:
+			skeleton.set_bone_pose_scale(head_bone, Vector3.ZERO)
+			return
+	push_warning("The 3D character skeleton has no Head bone; first-person body may obstruct the view.")
+
+
+func _update_character_actor(actor: Dictionary, source: Node2D) -> void:
+	var marker: Node3D = actor.get("marker")
+	if marker == null:
+		return
+	var body := source as CharacterBody2D
+	if body == null:
+		return
+	marker.position = Vector3(source.global_position.x * WORLD_SCALE, 0.0,
+		source.global_position.y * WORLD_SCALE)
+	marker.visible = source.visible
+	var stack: Object = source.get("stack")
+	var facing := float(stack.get("stack_rotation")) if stack != null else body.velocity.angle()
+	marker.rotation.y = -facing - PI / 2.0 + CHARACTER_FACING_OFFSET
+	var animation_player: AnimationPlayer = actor.get("animation_player")
+	if animation_player == null:
+		return
+	var animation_name := "run" if body.velocity.length() > 5.0 else "idle"
+	if animation_player.has_animation(animation_name) \
+			and (animation_player.current_animation != animation_name \
+			or not animation_player.is_playing()):
+		animation_player.play(animation_name, 0.15)
+
+
+func _update_player_character() -> void:
+	var player: CharacterBody2D = _main.get("player")
+	if player == null or _player_character.is_empty():
+		return
+	var skin: Texture2D = _character_skins.get(
+		"zombie_a" if player.get("is_zombie") == true else "survivor_male")
+	_set_character_skin(_player_character, skin)
+	_update_character_actor(_player_character, player)
 
 
 func _build_world() -> void:
@@ -507,6 +705,11 @@ func _set_active(enabled: bool) -> void:
 	active = enabled
 	_layer.visible = active
 	if active:
+		if not _character_assets_loaded:
+			_load_character_assets()
+			_character_assets_loaded = true
+		if _player_character.is_empty():
+			_create_player_character()
 		_swoop_progress = 0.0
 		_entity_refresh = 0.0
 		_refresh_entities()
@@ -529,6 +732,7 @@ func _process(delta: float) -> void:
 		return
 	_swoop_progress = minf(_swoop_progress + delta / 1.15, 1.0)
 	_update_camera()
+	_update_player_character()
 	_update_vision_range()
 	_entity_refresh -= delta
 	if _entity_refresh <= 0.0:
@@ -584,14 +788,17 @@ func _refresh_entities() -> void:
 			var id: int = source.get_instance_id()
 			seen[id] = true
 			if not _entity_nodes.has(id):
-				_entity_nodes[id] = {
-					"source": source,
-					"marker": _create_entity_marker(group),
-				}
-			var marker: Node3D = _entity_nodes[id].marker
-			marker.position = Vector3(source.global_position.x * WORLD_SCALE, 0.0,
-				source.global_position.y * WORLD_SCALE)
-			marker.visible = source.visible
+				var actor: Dictionary = _create_entity_marker(group, source)
+				actor["source"] = source
+				_entity_nodes[id] = actor
+			var entity: Dictionary = _entity_nodes[id]
+			if entity.get("character", false):
+				_update_character_actor(entity, source)
+			else:
+				var marker: Node3D = entity.marker
+				marker.position = Vector3(source.global_position.x * WORLD_SCALE, 0.0,
+					source.global_position.y * WORLD_SCALE)
+				marker.visible = source.visible
 
 	for id in _entity_nodes.keys():
 		if seen.has(id):
@@ -602,25 +809,19 @@ func _refresh_entities() -> void:
 		_entity_nodes.erase(id)
 
 
-func _create_entity_marker(group: StringName) -> Node3D:
+func _create_entity_marker(group: StringName, source: Node2D) -> Dictionary:
+	var skin_name: String
+	if group == &"zombies":
+		skin_name = "zombie_a" if source.get_instance_id() % 2 == 0 else "zombie_c"
+		return _create_character_actor(_character_skins.get(skin_name))
+	if group == &"survivors":
+		skin_name = "survivor_male" if source.get_instance_id() % 2 == 0 \
+				else "survivor_female"
+		return _create_character_actor(_character_skins.get(skin_name))
 	var marker := Node3D.new()
 	_world_root.add_child(marker)
 	var mesh_instance := MeshInstance3D.new()
-	if group == &"zombies":
-		var capsule := CapsuleMesh.new()
-		capsule.radius = 0.32
-		capsule.height = 1.7
-		mesh_instance.mesh = capsule
-		mesh_instance.position.y = 0.85
-		mesh_instance.material_override = _material(Color(0.42, 0.55, 0.3))
-	elif group == &"survivors":
-		var capsule := CapsuleMesh.new()
-		capsule.radius = 0.25
-		capsule.height = 1.65
-		mesh_instance.mesh = capsule
-		mesh_instance.position.y = 0.82
-		mesh_instance.material_override = _material(Color(0.35, 0.58, 0.75))
-	elif group == &"herbs":
+	if group == &"herbs":
 		var herb := CylinderMesh.new()
 		herb.top_radius = 0.09
 		herb.bottom_radius = 0.12
@@ -636,7 +837,7 @@ func _create_entity_marker(group: StringName) -> Node3D:
 		mesh_instance.position.y = 0.24
 		mesh_instance.material_override = _material(Color(0.42, 0.28, 0.16))
 	marker.add_child(mesh_instance)
-	return marker
+	return {"marker": marker}
 
 
 func _update_building_visibility() -> void:
