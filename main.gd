@@ -127,6 +127,7 @@ const HUD_EXTRAS_SCRIPT := preload("res://hud_extras.gd")
 const END_SCREEN_SCRIPT := preload("res://end_screen.gd")
 const RETRO_SCRIPT := preload("res://retro.gd")
 const VIEW_SCRIPT := preload("res://world_view.gd")
+const INFECTION_VIGNETTE_SCRIPT := preload("res://infection_vignette.gd")
 
 const BUILDING_LAYER := 8  # collision layer 4: the zombie player (mask 1) walks through
 
@@ -196,6 +197,9 @@ func _ready() -> void:
 	player.outside_position = Vector2(300, 480)
 
 	$HUD.layer = 10
+	var vignette: CanvasLayer = INFECTION_VIGNETTE_SCRIPT.new()
+	add_child(vignette)
+	vignette.setup(player)
 	player.infection_changed.connect(func(v: float) -> void: $HUD/InfectionBar.value = v)
 	player.herbs_changed.connect(_on_herbs_changed)
 	player.cure_collected.connect(_on_cure_collected)
