@@ -82,6 +82,13 @@ var _camera: Camera3D
 var _environment: Environment
 var _sun: DirectionalLight3D
 var _hands: Node3D
+var _hand_pivots: Array[Node3D] = []
+var _hand_sides: Array[float] = []
+var _sleeve_material: StandardMaterial3D
+var _skin_material: StandardMaterial3D
+var _hands_zombie := false
+var _hand_run_phase := 0.0
+var _hand_run_blend := 0.0
 var _fp_hud: CanvasLayer
 var _location_label: Label
 var _location_tween: Tween
@@ -310,25 +317,59 @@ func _add_player_hands() -> void:
 	_hands = Node3D.new()
 	_hands.visible = false
 	_camera.add_child(_hands)
-	var sleeve_material := StandardMaterial3D.new()
-	sleeve_material.albedo_color = Color(0.22, 0.25, 0.29)
-	var skin_material := StandardMaterial3D.new()
-	skin_material.albedo_color = Color(0.68, 0.48, 0.34)
+	_sleeve_material = StandardMaterial3D.new()
+	_sleeve_material.albedo_color = Color(0.22, 0.25, 0.29)
+	_skin_material = StandardMaterial3D.new()
+	_skin_material.albedo_color = Color(0.68, 0.48, 0.34)
 	for side in [-1.0, 1.0]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(side * 0.38, -0.5, -0.46)
+		_hands.add_child(pivot)
+		_hand_pivots.append(pivot)
+		_hand_sides.append(side)
+
 		var arm := MeshInstance3D.new()
 		var sleeve := BoxMesh.new()
-		sleeve.size = Vector3(0.23, 0.2, 0.62)
+		sleeve.size = Vector3(0.17, 0.15, 0.48)
 		arm.mesh = sleeve
-		arm.material_override = sleeve_material
-		arm.position = Vector3(side * 0.28, -0.34, -0.62)
-		_hands.add_child(arm)
+		arm.material_override = _sleeve_material
+		arm.position = Vector3(0.0, 0.0, -0.23)
+		pivot.add_child(arm)
 		var hand := MeshInstance3D.new()
 		var hand_mesh := BoxMesh.new()
-		hand_mesh.size = Vector3(0.18, 0.13, 0.16)
+		hand_mesh.size = Vector3(0.14, 0.1, 0.13)
 		hand.mesh = hand_mesh
-		hand.material_override = skin_material
-		hand.position = Vector3(side * 0.28, -0.31, -0.94)
-		_hands.add_child(hand)
+		hand.material_override = _skin_material
+		hand.position = Vector3(0.0, 0.0, -0.49)
+		pivot.add_child(hand)
+
+
+func _update_player_hands(delta: float) -> void:
+	var player = _main.player
+	var infected: bool = player.is_zombie
+	if infected != _hands_zombie:
+		_hands_zombie = infected
+		_sleeve_material.albedo_color = Color(0.2, 0.25, 0.2) if infected \
+				else Color(0.22, 0.25, 0.29)
+		_skin_material.albedo_color = Color(0.42, 0.52, 0.34) if infected \
+				else Color(0.68, 0.48, 0.34)
+
+	var moving: bool = not get_tree().paused and player.velocity.length_squared() > 25.0
+	if moving:
+		_hand_run_phase = fposmod(_hand_run_phase + delta * TAU * 1.2, TAU)
+	_hand_run_blend = move_toward(_hand_run_blend, 1.0 if moving else 0.0, delta * 8.0)
+	var rest_angle := 0.38 if infected else -0.22
+	var swing_amount := 0.24 if infected else 0.5
+	for index in _hand_pivots.size():
+		var side_phase := PI if _hand_sides[index] < 0.0 else 0.0
+		var swing := sin(_hand_run_phase + side_phase) * swing_amount * _hand_run_blend
+		var target_angle := rest_angle + swing
+		_hand_pivots[index].rotation.x = lerp_angle(
+			_hand_pivots[index].rotation.x,
+			target_angle,
+			minf(delta * 10.0, 1.0)
+		)
+		_hand_pivots[index].position.z = -0.54 if infected else -0.46
 
 
 func _add_first_person_hud() -> void:
@@ -449,6 +490,7 @@ func _process(delta: float) -> void:
 	# The 2D overlay only lines up from above.
 	_main.modulate.a = 1.0 - blend
 	_hands.visible = blend > 0.97
+	_update_player_hands(delta)
 	# The player model is never shown in first person, not even during the
 	# swoop (and stays hidden on the way back up until the camera is clear).
 	_main.player.stack.visible = not first_person \
