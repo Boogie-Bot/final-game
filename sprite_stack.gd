@@ -11,6 +11,13 @@ extends Node2D
 ## Models face +X at stack_rotation 0, so it can be set straight from a
 ## movement vector's angle().
 
+const HUMAN_ARM_BONES: Array[Dictionary] = [
+	{"upper": "LeftArm", "lower": "LeftForeArm", "side": -1.0},
+	{"upper": "RightArm", "lower": "RightForeArm", "side": 1.0},
+]
+const HUMAN_ARM_MAX_SWING := 0.55
+const HUMAN_ARM_SIDE_REACH := 0.16
+
 @export var model: StringName = &""
 @export var pixel_scale: float = 4.0
 ## Kept for scene compatibility; real shadows come from the 3D sun.
@@ -60,6 +67,13 @@ var _node: Node3D  # the 3D holder, positioned in world space
 var _mesh: MeshInstance3D  # voxel model
 var _external: Node3D  # drop-in model
 var _anim: AnimationPlayer
+var _human_arm_skeleton: Skeleton3D
+var _human_arm_bones: Array[Dictionary] = []
+var _zombie_arm_pose := false
+var _human_arm_running := false
+var _human_arm_speed_scale := 1.0
+var _human_arm_phase := 0.0
+var _human_arm_blend := 0.0
 var _anim_walk := ""
 var _anim_idle := ""
 var _external_skin: Texture2D
@@ -84,6 +98,13 @@ func _notification(what: int) -> void:
 				_node.visible = is_visible_in_tree()
 
 
+func _process(delta: float) -> void:
+	if _human_arm_skeleton == null:
+		return
+	# AnimationPlayer updates in the internal process phase before this pose adjustment.
+	_update_human_arm_pose(delta)
+
+
 ## Shows the named model: res://models/<name>.* when present, otherwise the
 ## voxel version of the sprite-stack art with that name.
 func set_model(model_name: StringName) -> void:
@@ -103,6 +124,14 @@ func build(frames: Array, model_name: StringName = &"") -> void:
 	_mesh = null
 	_external = null
 	_anim = null
+	_human_arm_skeleton = null
+	_human_arm_bones.clear()
+	_zombie_arm_pose = false
+	_human_arm_running = false
+	_human_arm_speed_scale = 1.0
+	_human_arm_phase = 0.0
+	_human_arm_blend = 0.0
+	set_process(false)
 	if frames.is_empty() or frames[0].is_empty():
 		return
 	_node = Node3D.new()
@@ -138,12 +167,21 @@ func set_frame(index: int) -> void:
 ## Replaces the texture on an external character model without affecting the 2D stack.
 func set_external_skin(texture: Texture2D) -> void:
 	_external_skin = texture
+	if texture == null:
+		if _external == null:
+			return
+		for visual in _external.find_children("*", "MeshInstance3D", true, false):
+			(visual as MeshInstance3D).material_override = null
+		return
 	_apply_external_skin()
 
 
 ## Advances the walk cycle; call every frame while moving.
 func play_walk(delta: float, fps: float = 9.0) -> void:
 	_walk_time += delta * fps
+	if _human_arm_skeleton:
+		_human_arm_running = true
+		_human_arm_speed_scale = fps / 9.0
 	if _anim:
 		_play(_anim_walk, fps / 9.0)
 	else:
@@ -153,6 +191,8 @@ func play_walk(delta: float, fps: float = 9.0) -> void:
 ## Returns to the neutral standing pose.
 func stand() -> void:
 	_walk_time = 0.0
+	if _human_arm_skeleton:
+		_human_arm_running = false
 	if _anim:
 		_play(_anim_idle, 1.0)
 	else:
@@ -247,6 +287,17 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 	instance.position -= Vector3(center.x, box.position.y, center.z)
 	_external.add_child(instance)
 	_node.add_child(_external)
+	var zombie_model := StackMesher._external_model_name(model) == &"zombie"
+	if model in [&"player", &"player_shove"] or zombie_model:
+		var skeletons := instance.find_children("*", "Skeleton3D", true, false)
+		if skeletons.is_empty():
+			push_error("SpriteStack: external character model has no Skeleton3D for arm motion.")
+		else:
+			var skeleton := skeletons[0] as Skeleton3D
+			if _cache_human_arm_bones(skeleton):
+				_human_arm_skeleton = skeleton
+				_zombie_arm_pose = zombie_model
+				set_process(true)
 
 	var animation_player := instance.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	if animation_player == null:
@@ -255,6 +306,7 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 			animation_player = players[0] as AnimationPlayer
 	if animation_player != null:
 		_anim = animation_player
+		_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 		_load_external_animations(config)
 		_anim_walk = _find_animation(String(config.get("walk", "walk")))
 		_anim_idle = _find_animation(String(config.get("idle", "idle")))
@@ -266,6 +318,60 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 		if _external_skin == null:
 			push_error("SpriteStack: could not load external model skin: " + skin_path)
 	_apply_external_skin()
+
+
+func _cache_human_arm_bones(skeleton: Skeleton3D) -> bool:
+	var resolved_bones: Array[Dictionary] = []
+	for arm in HUMAN_ARM_BONES:
+		var upper_index := skeleton.find_bone(String(arm["upper"]))
+		var lower_index := skeleton.find_bone(String(arm["lower"]))
+		if upper_index < 0 or lower_index < 0:
+			push_error("SpriteStack: expected arm bones were not found in the human rig.")
+			return false
+		resolved_bones.append({
+			"upper": upper_index,
+			"lower": lower_index,
+			"side": float(arm["side"]),
+		})
+	_human_arm_bones = resolved_bones
+	return true
+
+
+func _update_human_arm_pose(delta: float) -> void:
+	if _human_arm_running:
+		_human_arm_phase = fposmod(
+			_human_arm_phase + delta * TAU * _human_arm_speed_scale,
+			TAU
+		)
+		_human_arm_blend = move_toward(_human_arm_blend, 1.0, delta * 8.0)
+	else:
+		_human_arm_blend = move_toward(_human_arm_blend, 0.0, delta * 8.0)
+
+	for arm in _human_arm_bones:
+		var upper_index := int(arm["upper"])
+		var lower_index := int(arm["lower"])
+		var side := float(arm["side"])
+		var upper_pose := _human_arm_skeleton.get_bone_global_pose(upper_index)
+		var lower_pose := _human_arm_skeleton.get_bone_global_pose(lower_index)
+		var arm_direction := lower_pose.origin - upper_pose.origin
+		if arm_direction.length_squared() < 0.0001:
+			continue
+
+		var side_phase := PI if side < 0.0 else 0.0
+		var swing := sin(_human_arm_phase + side_phase) * HUMAN_ARM_MAX_SWING * _human_arm_blend
+		var desired_direction: Vector3
+		if _zombie_arm_pose:
+			var reach_swing := sin(_human_arm_phase + side_phase) * 0.18 * _human_arm_blend
+			desired_direction = Vector3(side * 0.12, -0.15 + reach_swing, -0.98).normalized()
+		else:
+			desired_direction = Vector3(
+				side * HUMAN_ARM_SIDE_REACH,
+				-cos(swing),
+				sin(swing)
+			).normalized()
+		var correction := Quaternion(arm_direction.normalized(), desired_direction)
+		upper_pose.basis = Basis(correction) * upper_pose.basis
+		_human_arm_skeleton.set_bone_global_pose(upper_index, upper_pose)
 
 
 func _load_external_animations(config: Dictionary) -> void:

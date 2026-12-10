@@ -2,9 +2,9 @@
 
 [ext_resource type="PackedScene" path="res://New 3D Characters,Zombies,and animations/Model/characterMedium.fbx" id="1_model"]
 
-[node name="KenneyCharacter" type="Node3D"]
+[node name="KenneyZombie" type="Node3D"]
 
 [node name="Character" parent="." instance=ExtResource("1_model")]
 
 [node name="AnimationPlayer" type="AnimationPlayer" parent="."]
-root_node = NodePath("Character")
+root_node = NodePath("../Character")

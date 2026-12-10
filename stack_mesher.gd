@@ -86,6 +86,7 @@ static var _mesh_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}  # texture instance id -> per-slice data
 static var _scene_cache: Dictionary = {}  # model name -> PackedScene or null
 static var _material: ShaderMaterial
+static var _next_zombie_skin_index: int = 0
 
 
 static func height_scale(model: StringName) -> float:
@@ -121,6 +122,16 @@ static func external_scene(model: StringName) -> PackedScene:
 static func external_config(model: StringName) -> Dictionary:
 	var external_model := _external_model_name(model)
 	return EXTERNAL.get(external_model, {})
+
+
+static func next_zombie_skin() -> Texture2D:
+	var skin_name := "zombieA.png" if _next_zombie_skin_index % 2 == 0 else "zombieC.png"
+	_next_zombie_skin_index += 1
+	var path := "res://New 3D Characters,Zombies,and animations/Skins/" + skin_name
+	var texture := load(path) as Texture2D
+	if texture == null:
+		push_error("StackMesher: could not load Kenney zombie skin: " + path)
+	return texture
 
 
 static func _external_model_name(model: StringName) -> StringName:
