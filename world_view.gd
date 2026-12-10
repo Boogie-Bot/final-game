@@ -6,7 +6,8 @@ extends Node
 ##   light, sky, ground planes and ground decals.
 ## * Two camera modes. Top-down (default) looks straight down and is slaved to
 ##   the player's Camera2D, so it frames exactly what the 2D camera frames.
-##   First person (FirstPersonToggle, M) swoops down to the player's eyes.
+##   First person (FirstPersonToggle, M) drops down to the player's eyes,
+##   then tilts up to look out over the map.
 ## * What is still drawn in 2D (fog of war, indoor darkness, labels, rings,
 ##   particle bursts, glows) is a flat overlay on top of the 3D picture. It
 ##   lines up because of the camera slaving, and fades out in first person,
@@ -20,12 +21,21 @@ const TOP_DOWN_FOV := 14.0
 const FIRST_PERSON_FOV := 82.0
 const EYE_HEIGHT := 1.2
 const HEAD_HEIGHT := 1.3
-const SWOOP_TIME := 1.15
+## Seconds to drop from top-down to eye level, then to tilt up to look ahead.
+const DESCEND_TIME := 0.55
+const TILT_TIME := 0.225
+const SWOOP_TIME := DESCEND_TIME + TILT_TIME
+## Share of the swoop spent dropping to eye level; the rest is the tilt up.
+const DESCEND_SHARE := DESCEND_TIME / SWOOP_TIME
 const LOOK_SENSITIVITY := 0.0025
 const SKY_COLOR := Color(0.035, 0.055, 0.075)
 const FAR := 400.0
 ## A building covering the player fades to this much transparency.
 const BUILDING_FADE := 0.8
+## The fog-of-war volume reaches this high (covers every building).
+const FOG_VOLUME_HEIGHT := 24.0
+## Extinction density of fully fogged air; opaque after a couple of metres.
+const FOG_STRENGTH := 3.0
 
 ## Stacking order of flat things on the ground (each is LAYER_STEP higher).
 enum Layer { BASE, PARK, ROAD, TINT, STAIN, PUDDLE, FOOTPRINT, MARKING }
@@ -47,6 +57,22 @@ void fragment() {
 }
 """
 
+## Black volumetric fog whose density comes from the 2D fog-of-war texture,
+## sampled by world position. Where the map is explored the air is clear.
+const FOG_VOLUME_SHADER := """
+shader_type fog;
+uniform sampler2D fog_tex : filter_linear, repeat_disable;
+uniform vec2 map_origin;
+uniform vec2 map_size;
+uniform float strength = 0.0;
+
+void fog() {
+	vec2 uv = (WORLD_POSITION.xz - map_origin) / map_size;
+	DENSITY = texture(fog_tex, uv).a * strength;
+	ALBEDO = vec3(0.0);
+}
+"""
+
 ## True while the first-person camera is selected.
 var first_person: bool = false
 
@@ -57,6 +83,8 @@ var _environment: Environment
 var _sun: DirectionalLight3D
 var _hands: Node3D
 var _fp_hud: CanvasLayer
+var _location_label: Label
+var _location_tween: Tween
 var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _blend: float = 0.0  # 0 = top-down, 1 = first person
@@ -65,6 +93,9 @@ var _ground_materials: Dictionary = {}
 var _decal_materials: Dictionary = {}
 var _decal_shader: Shader
 var _labels: Array[Dictionary] = []  # {label: Label, twin: Label3D, height: float}
+var _last_view := Rect2(0.0, 0.0, 1152.0, 648.0)
+var _fog_volume: FogVolume
+var _fog_material: ShaderMaterial
 
 
 func setup(game: Node2D) -> void:
@@ -84,6 +115,9 @@ func setup(game: Node2D) -> void:
 	_environment.fog_sun_scatter = 0.0
 	_environment.fog_depth_curve = 1.0
 	_environment.fog_sky_affect = 1.0
+	# No global volumetric fog: only the fog-of-war FogVolume contributes.
+	_environment.volumetric_fog_density = 0.0
+	_environment.volumetric_fog_length = 80.0
 	var world_environment := WorldEnvironment.new()
 	world_environment.environment = _environment
 	_root.add_child(world_environment)
@@ -233,6 +267,27 @@ func _at(pos: Vector2, height: float = 0.0) -> Vector3:
 	return Vector3(pos.x * WORLD_SCALE, height, pos.y * WORLD_SCALE)
 
 
+## Mirrors the fog of war into 3D for first person on easy/medium: a box of
+## black fog over the whole map whose density follows the live fog texture,
+## so explored streets stay visible and walking pushes the fog back.
+## `rect` is the fog's 2D map rect; `fog_texture` is FogOfWar's ImageTexture.
+func setup_fog_of_war(rect: Rect2, fog_texture: Texture2D) -> void:
+	var shader := Shader.new()
+	shader.code = FOG_VOLUME_SHADER
+	_fog_material = ShaderMaterial.new()
+	_fog_material.shader = shader
+	_fog_material.set_shader_parameter(&"fog_tex", fog_texture)
+	_fog_material.set_shader_parameter(&"map_origin", rect.position * WORLD_SCALE)
+	_fog_material.set_shader_parameter(&"map_size", rect.size * WORLD_SCALE)
+	_fog_volume = FogVolume.new()
+	_fog_volume.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	_fog_volume.size = Vector3(
+		rect.size.x * WORLD_SCALE, FOG_VOLUME_HEIGHT, rect.size.y * WORLD_SCALE)
+	_fog_volume.material = _fog_material
+	_fog_volume.position = _at(rect.get_center(), FOG_VOLUME_HEIGHT * 0.5)
+	_root.add_child(_fog_volume)
+
+
 # --- Light ----------------------------------------------------------------------
 
 
@@ -294,22 +349,37 @@ func _add_first_person_hud() -> void:
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(reticle)
 
-	var controls := Label.new()
-	controls.anchor_top = 1.0
-	controls.anchor_right = 1.0
-	controls.anchor_bottom = 1.0
-	controls.offset_left = 12.0
-	controls.offset_top = -72.0
-	controls.offset_right = -12.0
-	controls.offset_bottom = -12.0
-	controls.text = "WASD move   Mouse look   M top-down view\n" \
-			+ "P pause / controls   Esc free the mouse"
-	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	controls.add_theme_color_override("font_color", Color(0.9, 0.94, 1.0))
-	controls.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
-	controls.add_theme_constant_override("outline_size", 4)
-	controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay.add_child(controls)
+	# District announcements sit along the bottom in first person.
+	_location_label = Label.new()
+	_location_label.anchor_top = 1.0
+	_location_label.anchor_right = 1.0
+	_location_label.anchor_bottom = 1.0
+	_location_label.offset_left = 12.0
+	_location_label.offset_top = -72.0
+	_location_label.offset_right = -12.0
+	_location_label.offset_bottom = -12.0
+	_location_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_location_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_location_label.add_theme_font_size_override("font_size", 30)
+	_location_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	_location_label.add_theme_constant_override("outline_size", 6)
+	_location_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_location_label.visible = false
+	overlay.add_child(_location_label)
+
+
+## Shows the district name at the bottom of the first-person view, then fades it.
+func show_location(text: String, color: Color) -> void:
+	if _location_tween:
+		_location_tween.kill()
+	_location_label.text = text
+	_location_label.visible = true
+	_location_label.modulate = Color(color, 0.0)
+	_location_tween = create_tween()
+	_location_tween.tween_property(_location_label, "modulate:a", 1.0, 0.15)
+	_location_tween.tween_interval(1.8)
+	_location_tween.tween_property(_location_label, "modulate:a", 0.0, 0.5)
+	_location_tween.tween_callback(func() -> void: _location_label.visible = false)
 
 
 # --- Input -----------------------------------------------------------------------
@@ -372,14 +442,17 @@ func movement_direction() -> Vector2:
 func _process(delta: float) -> void:
 	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta / SWOOP_TIME)
 	var blend := smoothstep(0.0, 1.0, _blend)
-	_update_camera(blend)
+	_update_camera(_blend)
 	_update_vision(blend)
 	_update_building_fade(delta, blend)
 	_update_labels(blend)
 	# The 2D overlay only lines up from above.
 	_main.modulate.a = 1.0 - blend
 	_hands.visible = blend > 0.97
-	_main.player.stack.visible = blend < 0.6
+	# The player model is never shown in first person, not even during the
+	# swoop (and stays hidden on the way back up until the camera is clear).
+	_main.player.stack.visible = not first_person \
+			and _camera.position.y > HEAD_HEIGHT + 1.0
 
 
 ## Map point at the middle of the screen and the size of the visible map
@@ -390,7 +463,13 @@ func _view_2d() -> Rect2:
 	var size := viewport.get_visible_rect().size
 	var top_left := to_world * Vector2.ZERO
 	var bottom_right := to_world * size
-	return Rect2(top_left, bottom_right - top_left)
+	var view := Rect2(top_left, bottom_right - top_left)
+	# A minimized window makes the stretch scale 0, the canvas transform
+	# singular and this rect infinite; that would put NaNs in the camera.
+	if not view.is_finite() or view.size.y <= 0.0:
+		return _last_view
+	_last_view = view
+	return view
 
 
 func _top_down_height(view: Rect2) -> float:
@@ -409,11 +488,16 @@ func _update_camera(blend: float) -> void:
 		_camera.transform = Transform3D(down, above)
 		_camera.fov = TOP_DOWN_FOV
 		return
+	# Two stages: first drop straight down (still looking down) to the
+	# player's eye level, then tilt up to look out over the map. Going back
+	# to top-down plays the same path in reverse.
+	var descend := smoothstep(0.0, DESCEND_SHARE, blend)
+	var tilt := smoothstep(DESCEND_SHARE, 1.0, blend)
 	var level := Basis.from_euler(Vector3(_pitch, _yaw, 0.0))
 	_camera.transform = Transform3D(
-		Basis(down.get_rotation_quaternion().slerp(level.get_rotation_quaternion(), blend)),
-		above.lerp(_eye_position(), blend))
-	_camera.fov = lerpf(TOP_DOWN_FOV, FIRST_PERSON_FOV, blend)
+		Basis(down.get_rotation_quaternion().slerp(level.get_rotation_quaternion(), tilt)),
+		above.lerp(_eye_position(), descend))
+	_camera.fov = lerpf(TOP_DOWN_FOV, FIRST_PERSON_FOV, descend)
 
 
 ## From above the 2D fog overlay hides what the player cannot see. In first
@@ -421,10 +505,20 @@ func _update_camera(blend: float) -> void:
 func _update_vision(blend: float) -> void:
 	var vision_range: Vector2 = _main.vision_range()
 	var limited := blend > 0.0 and vision_range.y > 0.0
-	_environment.fog_enabled = limited
+	# Easy/medium outdoors: explored areas stay visible, so the fog-of-war
+	# volume replaces the uniform distance fog. Hard mode and interiors keep
+	# the plain vision circle.
+	var explored_fog: bool = _fog_material != null and _main.fog != null \
+			and _main.fog.persistent \
+			and not (_main.interiors != null and _main.interiors.is_inside())
+	_environment.volumetric_fog_enabled = explored_fog and blend > 0.0
+	if _fog_material != null:
+		_fog_material.set_shader_parameter(&"strength",
+				FOG_STRENGTH * blend if explored_fog else 0.0)
+	_environment.fog_enabled = limited and not explored_fog
 	_environment.background_color = SKY_COLOR.lerp(Color.BLACK, blend if limited else 0.0)
 	_camera.far = FAR
-	if not limited:
+	if not limited or explored_fog:
 		return
 	var back := _camera.position.distance_to(_eye_position())
 	_environment.fog_density = blend

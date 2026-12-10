@@ -5,6 +5,7 @@ const INTERVAL := 30.0
 const COUNT_MIN := 50
 const COUNT_MAX := 80
 const RUNNER_CHANCE := 0.25
+const BRUTE_CHANCE := 0.055
 const SPAWN_GAP := 0.05
 
 var main
@@ -80,7 +81,12 @@ func _launch() -> void:
 		if not is_inside_tree():
 			return
 		var pos := start + side * randf_range(-34.0, 34.0) - dir * randf_range(0.0, 20.0)
-		var variant: StringName = &"runner" if randf() < RUNNER_CHANCE else &"walker"
+		var roll := randf()
+		var variant: StringName = &"walker"
+		if roll < BRUTE_CHANCE:
+			variant = &"brute"
+		elif roll < BRUTE_CHANCE + RUNNER_CHANCE:
+			variant = &"runner"
 		var z = main.spawn_zombie(pos, variant, -1, true)  # the horde ignores the spawn rules
 		if z != null and z.has_method("set_horde_path"):
 			z.set_horde_path(PackedVector2Array([pos, finish + side * (pos - start).dot(side)]))

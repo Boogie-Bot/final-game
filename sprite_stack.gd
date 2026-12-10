@@ -63,6 +63,9 @@ var _anim: AnimationPlayer
 var _anim_walk := ""
 var _anim_idle := ""
 var _external_skin: Texture2D
+var _clip_walk := StringName()
+var _clip_idle := StringName()
+var _clip_locked := false
 var _overlay: StandardMaterial3D
 
 
@@ -103,6 +106,7 @@ func build(frames: Array, model_name: StringName = &"") -> void:
 	_mesh = null
 	_external = null
 	_anim = null
+	_external_skin = null  # drop-in models bring their own atlas; configs reload
 	if frames.is_empty() or frames[0].is_empty():
 		return
 	_node = Node3D.new()
@@ -141,11 +145,49 @@ func set_external_skin(texture: Texture2D) -> void:
 	_apply_external_skin()
 
 
+## Animation clip names for a drop-in model (e.g. the Sketchfab zombie's
+## "Walk"/"Run"/"Idle_Attack"). Call before set_model(); if the model is
+## already built, the clips are resolved and the idle pose replayed at once.
+func set_anim_clips(walk: StringName, idle: StringName = &"") -> void:
+	_clip_walk = walk
+	_clip_idle = idle if idle != &"" else walk
+	if _anim != null:
+		var config := StackMesher.external_config(model)
+		_anim_walk = _resolve_clip(_clip_walk, config, "walk")
+		_anim_idle = _resolve_clip(_clip_idle, config, "idle")
+		_clip_locked = false
+		_play(_anim_idle, 1.0)
+
+
+## Plays one clip on a drop-in model and holds it until release_clip() is
+## called (e.g. a screamer's attack pose). Returns false for voxel stacks
+## or missing clips.
+func play_clip(clip: StringName) -> bool:
+	if _anim == null:
+		return false
+	var resolved := _find_animation(String(clip))
+	if resolved == "":
+		return false
+	_clip_locked = true
+	_play(resolved, 1.0, false)
+	return true
+
+
+## Hands animation control back to play_walk()/stand() after play_clip().
+func release_clip() -> void:
+	_clip_locked = false
+
+
+## Playback multiplier for drop-in models' walk clips, so the legs keep up
+## with how fast the model slides across the ground.
+const WALK_ANIM_SPEED := 2.0
+
 ## Advances the walk cycle; call every frame while moving.
 func play_walk(delta: float, fps: float = 9.0) -> void:
 	_walk_time += delta * fps
 	if _anim:
-		_play(_anim_walk, fps / 9.0)
+		if not _clip_locked:
+			_play(_anim_walk, fps / 9.0 * WALK_ANIM_SPEED)
 	else:
 		set_frame(int(_walk_time))
 
@@ -154,7 +196,8 @@ func play_walk(delta: float, fps: float = 9.0) -> void:
 func stand() -> void:
 	_walk_time = 0.0
 	if _anim:
-		_play(_anim_idle, 1.0)
+		if not _clip_locked:
+			_play(_anim_idle, 1.0)
 	else:
 		set_frame(1)
 
@@ -236,15 +279,9 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 	if instance == null:
 		return
 	var config := StackMesher.external_config(model)
-	var box := _visual_aabb(instance, Transform3D.IDENTITY)
-	var target := float(config.get("height", placeholder_height))
-	var fit := target / box.size.y if box.size.y > 0.0001 else 1.0
 	_external = Node3D.new()
 	# glTF models face +Z; stacks face +X.
 	_external.rotation.y = PI * 0.5 + deg_to_rad(float(config.get("yaw_deg", 0.0)))
-	_external.scale = Vector3.ONE * fit * float(config.get("scale", 1.0))
-	var center := box.get_center()
-	instance.position -= Vector3(center.x, box.position.y, center.z)
 	_external.add_child(instance)
 	_node.add_child(_external)
 
@@ -256,9 +293,31 @@ func _add_external(scene: PackedScene, placeholder_height: float) -> void:
 	if animation_player != null:
 		_anim = animation_player
 		_load_external_animations(config)
-		_anim_walk = _find_animation(String(config.get("walk", "walk")))
-		_anim_idle = _find_animation(String(config.get("idle", "idle")))
+		_clip_locked = false
+		_anim_walk = _resolve_clip(_clip_walk, config, "walk")
+		_anim_idle = _resolve_clip(_clip_idle, config, "idle")
 		_play(_anim_idle, 1.0)
+		if _anim_idle != "":
+			# Apply the idle pose now so the model is measured as it will
+			# stand, not in its bind pose (some exports bind lying down at
+			# centimetre scale, which made the fit below explode).
+			_anim.seek(0.0, true)
+
+	# Fit the model to the placeholder height and stand it on the ground,
+	# measuring the posed skeleton when there is one (a skinned mesh's AABB
+	# stays at the bind pose, which exports do not keep sensible).
+	var box := _posed_aabb(instance)
+	if box.get_center().y < 0.0:
+		# The pose hangs below its origin: an export whose bind pose is
+		# upside down (flipped about X, so its facing is reversed too).
+		# Pitch it upright, which also turns it back around to face +Z.
+		instance.rotate_x(PI)
+		box = _posed_aabb(instance)
+	var target := float(config.get("height", placeholder_height))
+	var fit := target / box.size.y if box.size.y > 0.0001 else 1.0
+	_external.scale = Vector3.ONE * fit * float(config.get("scale", 1.0))
+	var center := box.get_center()
+	instance.position -= Vector3(center.x, box.position.y, center.z)
 
 	var skin_path := String(config.get("skin", ""))
 	if skin_path != "" and _external_skin == null:
@@ -312,6 +371,15 @@ func _load_external_animations(config: Dictionary) -> void:
 	_anim.add_animation_library(&"", library)
 
 
+## The instance clip override when set and available, else the config name.
+func _resolve_clip(clip: StringName, config: Dictionary, key: String) -> String:
+	if clip != &"":
+		var found := _find_animation(String(clip))
+		if found != "":
+			return found
+	return _find_animation(String(config.get(key, key)))
+
+
 func _find_animation_in(player: AnimationPlayer, wanted: String) -> String:
 	for anim_name in player.get_animation_list():
 		if String(anim_name).to_lower().contains(wanted):
@@ -327,6 +395,70 @@ func _apply_external_skin() -> void:
 	material.roughness = 0.85
 	for visual in _external.find_children("*", "MeshInstance3D", true, false):
 		(visual as MeshInstance3D).material_override = material
+
+
+## Bounding box of `instance` in its own space, as currently posed: exact
+## CPU-skinned vertex bounds for skinned meshes (a skinned mesh's own AABB
+## stays at the bind pose, which exports do not keep sensible), else the
+## visuals' static AABBs.
+func _posed_aabb(instance: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for node in instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		var skeleton := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+		if skeleton == null or mi.skin == null or mi.mesh == null:
+			continue
+		# Skeleton bone pose -> this instance's space (including the scene
+		# root's own transform, which some exports scale or rotate).
+		var to_instance := instance.transform * _relative_transform(instance, skeleton)
+		# Bind index -> posed transform for that joint.
+		var skin := mi.skin
+		var joints: Array[Transform3D] = []
+		for b in skin.get_bind_count():
+			var bone := skin.get_bind_bone(b)
+			if bone < 0:
+				bone = skeleton.find_bone(skin.get_bind_name(b))
+			var pose := skeleton.get_bone_global_pose(bone) if bone >= 0 else Transform3D.IDENTITY
+			joints.append(to_instance * pose * skin.get_bind_pose(b))
+		for surface in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(surface)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			if bones.is_empty():
+				continue
+			var influences := bones.size() / verts.size()
+			for v in verts.size():
+				var p := Vector3.ZERO
+				var total := 0.0
+				for k in influences:
+					var w := weights[v * influences + k]
+					if w <= 0.0:
+						continue
+					p += joints[bones[v * influences + k]] * verts[v] * w
+					total += w
+				if total <= 0.0:
+					continue
+				if first:
+					box = AABB(p, Vector3.ZERO)
+					first = false
+				else:
+					box = box.expand(p)
+	if first or box.size.y <= 0.0001:
+		return _visual_aabb(instance, Transform3D.IDENTITY)
+	return box
+
+
+## Transform of `descendant` relative to `root` (neither needs to be in-tree).
+func _relative_transform(root: Node3D, descendant: Node3D) -> Transform3D:
+	var xform := Transform3D.IDENTITY
+	var node: Node = descendant
+	while node != null and node != root:
+		if node is Node3D:
+			xform = (node as Node3D).transform * xform
+		node = node.get_parent()
+	return xform
 
 
 ## Bounding box of every visual under `node`, in the scene root's space.
@@ -354,10 +486,12 @@ func _find_animation(wanted: String) -> String:
 	return ""
 
 
-func _play(anim_name: String, speed: float) -> void:
+## Walk/idle cycles loop; one-shot clips (play_clip) hold their last frame.
+func _play(anim_name: String, speed: float, loop: bool = true) -> void:
 	if anim_name == "":
 		return
 	_anim.speed_scale = speed
 	if _anim.current_animation != anim_name:
-		_anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
+		_anim.get_animation(anim_name).loop_mode = \
+				Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 		_anim.play(anim_name, 0.15)

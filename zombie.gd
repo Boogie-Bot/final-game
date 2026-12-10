@@ -31,8 +31,6 @@ const SCREAM_RADIUS := 1000.0
 const STRONG_LURES: Array[StringName] = [&"car_alarm", &"scream", &"explosion"]
 const FED_COLOR := Color(0.72, 0.76, 1.0)
 
-static var _next_kenney_skin: int = 0
-
 @onready var stack: SpriteStack = $Stack
 @onready var hitbox: Area2D = $Hitbox
 
@@ -107,10 +105,9 @@ var _avoid_side := 1.0
 
 func _ready() -> void:
 	_configure()
-	var skin := "zombieA.png" if _next_kenney_skin % 2 == 0 else "zombieC.png"
-	_next_kenney_skin += 1
-	stack.set_external_skin(load(
-		"res://New 3D Characters,Zombies,and animations/Skins/" + skin) as Texture2D)
+	# Each drop-in Sketchfab zombie (models/zombie_<variant>.glb) carries a clip
+	# for every mood: runners sprint, everyone else shambles on the Walk cycle.
+	stack.set_anim_clips(&"Run" if variant == &"runner" else &"Walk", &"Idle")
 	_gait_seed = randf() * TAU
 	_lurch_phase = randf() * TAU
 	_limp_phase = randf() * TAU
@@ -421,7 +418,7 @@ func _on_spotted(seen: Node2D) -> void:
 		return
 	_scream_cd = 8.0
 	_scream_t = 1.0
-	if not _frames_scream.is_empty():
+	if not stack.play_clip(&"Scream") and not _frames_scream.is_empty():
 		stack.set_model(&"screamer_scream")
 	_chase_target = seen  # set first so our own hear() ignores the scream
 	Sfx.play(&"scream", global_position)
@@ -430,7 +427,8 @@ func _on_spotted(seen: Node2D) -> void:
 
 func _end_scream() -> void:
 	_scream_t = 0.0
-	if not _frames_scream.is_empty():
+	stack.release_clip()  # drop-in model: walk/stand resume their loops
+	if stack.model == &"screamer_scream":  # voxel fallback swapped models
 		stack.set_model(variant)
 
 

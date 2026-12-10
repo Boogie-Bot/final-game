@@ -704,7 +704,9 @@ func _spawn_wave_zombie() -> void:
 func _make_fog() -> void:
 	fog = FogOfWar.new()
 	add_child(fog)
-	fog.setup(Rect2(-CELL, -CELL, COLS * CELL + 2.0 * CELL, ROWS * CELL + 2.0 * CELL), player)
+	var rect := Rect2(-CELL, -CELL, COLS * CELL + 2.0 * CELL, ROWS * CELL + 2.0 * CELL)
+	fog.setup(rect, player)
+	view.setup_fog_of_war(rect, fog.texture)
 
 
 func _on_herbs_changed(count: int) -> void:

@@ -60,7 +60,11 @@ func _process(_delta: float) -> void:
 	_last_index = idx
 	_current = Game.DISTRICT_NAMES[idx]
 	Game.district_changed.emit(_current)
-	Game.say(_current, Game.DISTRICT_COLORS[idx].lightened(0.3))
+	var color: Color = Game.DISTRICT_COLORS[idx].lightened(0.3)
+	if main.view != null and main.view.first_person:
+		main.view.show_location(_current, color)  # bottom of the 3D view
+	else:
+		Game.say(_current, color)
 
 
 # --- Tint ---------------------------------------------------------------------

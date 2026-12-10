@@ -555,9 +555,6 @@ func finish_cure() -> void:
 
 func _turn_zombie() -> void:
 	is_zombie = true
-	var zombie_skin := "zombieA.png" if randf() < 0.5 else "zombieC.png"
-	stack.set_external_skin(load(
-		"res://New 3D Characters,Zombies,and animations/Skins/" + zombie_skin) as Texture2D)
 	_sprinting = false
 	remove_from_group("survivor")
 	add_to_group("zombies")

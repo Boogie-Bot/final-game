@@ -33,16 +33,15 @@ const EXTERNAL := {
 			run = "res://New 3D Characters,Zombies,and animations/Animations/run.fbx",
 		},
 	},
-	&"zombie": {
-		walk = "Run",
-		idle = "Idle",
-		yaw_deg = 180.0,
-		scale = 1.0,
-		animations = {
-			idle = "res://New 3D Characters,Zombies,and animations/Animations/idle.fbx",
-			run = "res://New 3D Characters,Zombies,and animations/Animations/run.fbx",
-		},
-	},
+	# models/zombie_*.glb: single characters extracted from "Super Low-poly
+	# Stylized Zombies (animated)" by Jungle Jim (CC-BY, sketchfab.com), facing
+	# +Z. The pack only has in-place group idling, so each carries generated
+	# in-place "Walk" (per-variant gait: shamble, sprint, lumber, hunch) and
+	# "Idle" (breathing sway) loops baked onto its own bones.
+	&"zombie_walker": {walk = "Walk", idle = "Idle"},
+	&"zombie_runner": {walk = "Walk", idle = "Idle"},
+	&"zombie_brute": {walk = "Walk", idle = "Idle"},
+	&"zombie_screamer": {walk = "Walk", idle = "Idle"},
 }
 
 ## Sprite stacks are squat because they were drawn for a top-down camera.
@@ -124,15 +123,18 @@ static func external_config(model: StringName) -> Dictionary:
 
 
 static func _external_model_name(model: StringName) -> StringName:
-	if model == &"player_shove":
-		return &"player"
-	if _is_zombie_model(model):
-		return &"zombie"
+	match model:
+		&"player_shove":
+			return &"player"
+		&"zombie":
+			return &"zombie_walker"
+		&"runner":
+			return &"zombie_runner"
+		&"brute":
+			return &"zombie_brute"
+		&"screamer", &"screamer_scream":
+			return &"zombie_screamer"
 	return model
-
-
-static func _is_zombie_model(model: StringName) -> bool:
-	return model in [&"zombie", &"runner", &"brute", &"screamer", &"screamer_scream"]
 
 
 ## Voxel mesh for one animation frame (an Array of slice textures, bottom
